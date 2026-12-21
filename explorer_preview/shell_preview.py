@@ -269,16 +269,20 @@ class Preview(QWidget):
                 b.clicked.connect(action)
             layout.addWidget(b, alignment=Qt.AlignmentFlag.AlignRight)
             return b
-        button('Recadrer', self.reset_view)
-        views = button('Vues')
+        labels = (('Recadrer', 'Vues', 'Mesurer', 'Ouvrir dans une fenêtre dédiée') if FRENCH else
+                  ('Reset view', 'Views', 'Measure', 'Open in a separate window'))
+        sides = (('Dessus', 'Dessous', 'Face', 'Arrière', 'Gauche', 'Droite') if FRENCH else
+                 ('Top', 'Bottom', 'Front', 'Back', 'Left', 'Right'))
+        button(labels[0], self.reset_view)
+        views = button(labels[1])
         menu = QMenu(views)
-        for n, label in enumerate(('Dessus', 'Dessous', 'Face', 'Arrière', 'Gauche', 'Droite'), 1):
+        for n, label in enumerate(sides, 1):
             menu.addAction(f'{n} · {label}', lambda checked=False, k=n: self.view(k))
         views.setMenu(menu)
         views.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        button('Mesurer', self.toggle_measure)
+        button(labels[2], self.toggle_measure)
         if self.parent_hwnd:
-            button('↗', self.open_viewer).setToolTip('Ouvrir dans une fenêtre dédiée')
+            button('↗', self.open_viewer).setToolTip(labels[3])
         self.hud.adjustSize()
 
     def resizeEvent(self, event):

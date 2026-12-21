@@ -70,7 +70,8 @@ def limits():
 
 def budget(total, free, commit, reserve):
     reserve = reserve or max(2, int(total / 10))
-    return free >= reserve and commit >= reserve + 3
+    # L'engagement couvre un auxiliaire plafonné à 3 Gio, plus 2 Gio de marge : il ne suit pas la taille de la RAM.
+    return free >= reserve and commit >= 5
 
 
 def available():

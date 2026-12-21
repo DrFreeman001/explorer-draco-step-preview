@@ -6,6 +6,8 @@
 - Conservation des indices et des couleurs, sélection par blocs, nuages de points Draco et redimensionnements limités aux changements utiles.
 - Panoramique, zoom au pointeur, pivot sur double-clic et commandes flottantes masquables.
 - CAST-103 : Draco Viewer, fenêtres indépendantes, fichiers récents, navigation par dossier, diagnostic et estimation de masse.
+- Viewer et commandes flottantes en français ou en anglais selon la langue de Windows. Les flèches passent au-delà d'un fichier illisible, et la fenêtre se ferme même pendant un chargement.
+- Une mise à jour garde les limites réglées dans `preview.ini`.
 
 ## 0.4.0 — novembre 2026
 

@@ -24,4 +24,6 @@ int wmain(int argc, wchar_t **argv) {
     assert(pool[1].take(key));
     assert(!hasBudget(1ull<<30, 8ull<<30, 2));
     assert(hasBudget(8ull<<30, 8ull<<30, 2));
+    assert(hasBudget(60ull<<30, 14ull<<30, 12));
+    assert(!hasBudget(60ull<<30, 4ull<<30, 12));
 }

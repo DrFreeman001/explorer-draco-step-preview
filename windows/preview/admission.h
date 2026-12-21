@@ -36,8 +36,8 @@ public:
     }
 };
 inline bool hasBudget(ULONGLONG ram, ULONGLONG commit, ULONGLONG reserveGiB) {
-    auto reserve = reserveGiB << 30;
-    return ram >= reserve && commit >= reserve + (3ull << 30);
+    // Engagement : un auxiliaire plafonné à 3 Gio, plus 2 Gio de marge. Même règle que resources.py.
+    return ram >= reserveGiB << 30 && commit >= 5ull << 30;
 }
 inline bool available(const wchar_t *config) {
     MEMORYSTATUSEX mem{}; mem.dwLength = sizeof(mem);

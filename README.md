@@ -71,8 +71,8 @@ windows=4
 reserveGiB=0
 ```
 
-- `previews` : 1 à 3 volets ; les miniatures partagent les trois places et attendent jusqu’à 3 s. Un volet en attente réessaie chaque seconde, sans copier le flux avant admission. `windows` : 1 à 8 fenêtres autonomes.
-- Un chargement lourd par session, tous modes confondus. `reserveGiB` : réserve physique en Gio (1–1024 ; 0 = 10 % de la RAM arrondis au Gio inférieur, au moins 2 Gio). L’engagement disponible doit aussi couvrir cette réserve plus 3 Gio. Contrôle au démarrage, pas une réservation permanente.
+- `previews` : 1 à 3 volets ; les miniatures, une à la fois, ne prennent pas ces places et attendent leur tour jusqu’à 3 s. Un volet en attente réessaie chaque seconde, sans copier le flux avant admission. `windows` : 1 à 8 fenêtres autonomes.
+- Un chargement lourd par session, tous modes confondus. `reserveGiB` : réserve physique en Gio (1–1024 ; 0 = 10 % de la RAM arrondis au Gio inférieur, au moins 2 Gio). Il faut aussi 5 Gio d’engagement disponible (3 Gio pour l’aperçu, 2 Gio de marge). Une mise à jour garde ces réglages. Contrôle au démarrage, pas une réservation permanente.
 - 64 Mio en Draco, 200 Mio sinon ; 20 millions de sommets et 30 millions de faces au maximum, selon la mémoire. STL et blocs à couleurs de faces distinctes peuvent nécessiter trois sommets par triangle. Chaque job Explorateur est limité à 3 Gio et quatre processus ; 90 s pour démarrer ou produire une miniature, pas pour consulter.
 - Le clavier ne fonctionne qu'après un clic dans le modèle.
 - Un gros STEP met du temps : environ 50 s pour 142 Mo. Son maillage est gardé une heure au plus pour que miniature et aperçu ne le lisent pas deux fois.

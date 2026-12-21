@@ -19,13 +19,15 @@ static const wchar_t* text(int id) {
     static const bool french = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_FRENCH;
     static const wchar_t* const fr[] = {L"Chargement…", L"Aperçu indisponible : chargement interrompu ou limite atteinte.",
                                         L"En attente d’une place ou de mémoire disponible. Reprise automatique…",
-                                        L"Aperçu indisponible : impossible de lancer le processus."};
+                                        L"Aperçu indisponible : impossible de lancer le processus.",
+                                        L"Impossible d’ouvrir Draco Viewer.", L"Aperçu 3D"};
     static const wchar_t* const en[] = {L"Loading…", L"Preview unavailable: loading interrupted or limit reached.",
-                                        L"En attente de ressources. Reprise automatique…",
-                                        L"Preview unavailable: cannot start the helper process."};
+                                        L"Waiting for a free slot or memory. Resumes automatically…",
+                                        L"Preview unavailable: cannot start the helper process.",
+                                        L"Cannot open Draco Viewer.", L"3D preview"};
     return (french ? fr : en)[id];
 }
-enum { TEXT_LOADING, TEXT_INTERRUPTED, TEXT_BUSY, TEXT_LAUNCH_FAILED };
+enum { TEXT_LOADING, TEXT_INTERRUPTED, TEXT_BUSY, TEXT_LAUNCH_FAILED, TEXT_VIEWER_FAILED, TEXT_TITLE };
 
 static HRESULT error() {
     return HRESULT_FROM_WIN32(GetLastError());
@@ -93,7 +95,7 @@ class Handler : public IInitializeWithStream,
         }
         if (self && message == WM_APP + 2) {
             if (self->ready && self->process && !self->openViewer())
-                MessageBoxW(hwnd, L"Impossible d’ouvrir Draco Viewer.", L"Aperçu 3D", MB_ICONWARNING);
+                MessageBoxW(hwnd, text(TEXT_VIEWER_FAILED), text(TEXT_TITLE), MB_ICONWARNING);
             return 0;
         }
         if (self && message == WM_APP + 1) {
@@ -206,7 +208,9 @@ class Handler : public IInitializeWithStream,
         UINT limit = GetPrivateProfileIntW(L"limits", L"previews", 3, config);
         if (limit < 1 || limit > 3) limit = 1;
         if (!heavy.take(L"Local\\DracoHeavyLoad-06B7D1B9")) return HRESULT_FROM_WIN32(ERROR_BUSY);
-        if (!available(config) || !slot.acquire(L"Local\\DracoPreviewSlot-06B7D1B9-", thumbnail ? 3 : limit)) {
+        // Une miniature ne prend pas de place de volet : trois volets ouverts bloqueraient toutes les miniatures.
+        // Le verrou de chargement en limite déjà le nombre à une.
+        if (!available(config) || (!thumbnail && !slot.acquire(L"Local\\DracoPreviewSlot-06B7D1B9-", limit))) {
             heavy.reset();
             return HRESULT_FROM_WIN32(ERROR_BUSY);
         }

@@ -18,9 +18,12 @@ def test_slots_and_budget():
     assert budget(16, 8, 6, 2)
 
 
-def test_dimensions_volume_and_open(cube):
-    from explorer_preview.viewer_app import diagnose
+def test_dimensions_volume_and_open(cube, monkeypatch):
+    from explorer_preview.viewer_app import diagnose, shell
     model = render.prepare_arrays(cube.positions, cube.faces)
+    monkeypatch.setattr(shell, 'FRENCH', False)
+    assert 'Volume: 8.00 cm³' in diagnose(model)
+    monkeypatch.setattr(shell, 'FRENCH', True)
     text = diagnose(model)
     assert '8,00 cm³' in text and 'PLA 9,92 g' in text
     model.faces = model.faces[:-1]

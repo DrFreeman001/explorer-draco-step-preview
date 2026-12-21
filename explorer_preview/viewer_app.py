@@ -21,6 +21,11 @@ EXTENSIONS = '.stl .obj .ply .3mf .gltf .glb .amf .drc .step .stp'.split()
 HISTORY = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)) / 'DracoViewer/recent.json'
 
 
+def tr(french, english):
+    """Même règle que le volet d'aperçu : la langue de Windows."""
+    return french if shell.FRENCH else english
+
+
 def neighbor(path, direction):
     files = sorted((p for p in path.parent.iterdir() if p.suffix.lower() in EXTENSIONS and p.is_file()),
                    key=lambda p: p.name.casefold())
@@ -45,11 +50,11 @@ def remember(history, path):
 
 
 def diagnose(mesh):
-    text = shell.describe(mesh, True) + '\n'
+    text = shell.describe(mesh, shell.FRENCH) + '\n'
     if not len(mesh.faces):
-        return text + 'Nuage de points'
+        return text + tr('Nuage de points', 'Point cloud')
     if len(mesh.faces) > 2_000_000 or len(mesh.positions) > 6_000_000:
-        return text + 'Diagnostic limité pour préserver la mémoire.'
+        return text + tr('Diagnostic limité pour préserver la mémoire.', 'Diagnosis skipped to save memory.')
     # Souder les coordonnées identiques (STL, joints de couleur), trier les arêtes non orientées.
     points, inverse = np.unique(mesh.positions, axis=0, return_inverse=True)
     faces = inverse.reshape(-1)[mesh.faces].astype(np.uint64)
@@ -59,14 +64,15 @@ def diagnose(mesh):
         edges[i] = np.minimum(a, b) * len(points) + np.maximum(a, b)
     _, counts = np.unique(edges, return_counts=True)
     if not np.all(counts == 2):
-        return text + 'Étanche : non'
+        return text + tr('Étanche : non', 'Watertight: no')
     volume = 0.
     for start in range(0, len(faces), 50000):
         a, b, c = points[faces[start:start+50000]].astype(float).transpose(1, 0, 2)
         volume += np.einsum('ij,ij->', a, np.cross(b, c))
     volume = abs(volume) * shell.mm_per_unit(mesh)**3 / 6000
     masses = '\n'.join(f'{name} {volume*density:.2f} g' for name, density in [('PLA', 1.24), ('PETG', 1.27), ('ASA', 1.07)])
-    return text + f'Étanche : oui\nVolume : {volume:.2f} cm³\nMasse pleine estimée :\n{masses}'.replace('.', ',')
+    return text + tr(f'Étanche : oui\nVolume : {volume:.2f} cm³\nMasse pleine estimée :\n{masses}'.replace('.', ','),
+                     f'Watertight: yes\nVolume: {volume:.2f} cm³\nEstimated solid mass:\n{masses}')
 
 
 def read_model(path):
@@ -88,24 +94,26 @@ class Viewer(QMainWindow):
     def __init__(self):
         super().__init__()
         self.path = None
+        self.cursor = None  # dernier fichier demandé, lisible ou non : les flèches repartent de lui
         self.busy = False
+        self.closing = False
         self.canvas = shell.Preview(None, None)
-        self.canvas.message = 'Ouvrez ou déposez un fichier 3D.'
+        self.canvas.message = tr('Ouvrez ou déposez un fichier 3D.', 'Open or drop a 3D file.')
         self.canvas.loaded.connect(self.finished)
         self.setCentralWidget(self.canvas)
         self.setWindowTitle('Draco Viewer')
         self.resize(1050, 720)
         self.setAcceptDrops(True)
-        bar = self.addToolBar('Fichiers')
-        bar.addAction('Ouvrir', self.choose).setShortcut(QKeySequence.StandardKey.Open)
-        bar.addAction('Nouvelle fenêtre', lambda: spawn()).setShortcut(QKeySequence.StandardKey.New)
-        self.menu = QMenu('Récents', self)
+        bar = self.addToolBar(tr('Fichiers', 'Files'))
+        bar.addAction(tr('Ouvrir', 'Open'), self.choose).setShortcut(QKeySequence.StandardKey.Open)
+        bar.addAction(tr('Nouvelle fenêtre', 'New window'), lambda: spawn()).setShortcut(QKeySequence.StandardKey.New)
+        self.menu = QMenu(tr('Récents', 'Recent'), self)
         self.menu.aboutToShow.connect(self.refresh)
         bar.addAction(self.menu.menuAction())
-        for direction, label, key in [(-1, 'Précédent', 'Left'), (1, 'Suivant', 'Right')]:
+        for direction, label, key in [(-1, tr('Précédent', 'Previous'), 'Left'), (1, tr('Suivant', 'Next'), 'Right')]:
             bar.addAction(label, lambda checked=False, d=direction: self.browse(d)).setShortcut(key)
-        dock = QDockWidget('Informations', self)
-        self.details = QLabel('Aucun modèle')
+        dock = QDockWidget(tr('Informations', 'Information'), self)
+        self.details = QLabel(tr('Aucun modèle', 'No model'))
         self.details.setWordWrap(True)
         self.details.setMargin(12)
         self.details.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -119,8 +127,8 @@ class Viewer(QMainWindow):
             self.menu.addAction(str(path), lambda checked=False, p=path: self.dispatch(p))
 
     def choose(self):
-        pattern = 'Modèles 3D (' + ' '.join('*' + ext for ext in EXTENSIONS) + ')'
-        name, _ = QFileDialog.getOpenFileName(self, 'Ouvrir un modèle', '', pattern)
+        pattern = tr('Modèles 3D', '3D models') + ' (' + ' '.join('*' + ext for ext in EXTENSIONS) + ')'
+        name, _ = QFileDialog.getOpenFileName(self, tr('Ouvrir un modèle', 'Open a model'), '', pattern)
         if name:
             self.dispatch(Path(name))
 
@@ -138,25 +146,27 @@ class Viewer(QMainWindow):
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
         files = [p for p in paths if p.suffix.lower() in EXTENSIONS]
         if len(files) > resources.limits()['windows']:
-            QMessageBox.warning(self, 'Draco Viewer', 'Trop de fichiers pour la limite de fenêtres.')
+            QMessageBox.warning(self, 'Draco Viewer', tr('Trop de fichiers pour la limite de fenêtres.',
+                                                         'Too many files for the window limit.'))
             return
         for path in files:
             self.dispatch(path)
         event.acceptProposedAction()
 
     def browse(self, direction):
-        if self.path and not self.busy:
+        if self.cursor and not self.busy:
             try:
-                self.open_path(neighbor(self.path, direction))
+                self.open_path(neighbor(self.cursor, direction))
             except (OSError, ValueError):
-                self.statusBar().showMessage('Dossier ou fichier inaccessible.')
+                self.statusBar().showMessage(tr('Dossier ou fichier inaccessible.', 'Folder or file not accessible.'))
 
     def open_path(self, path, snapshot=False):
         if self.busy:
             return
         self.busy = True
         self.pending = None if snapshot else path
-        self.statusBar().showMessage('En attente du moteur 3D ou chargement…')
+        self.cursor = self.pending
+        self.statusBar().showMessage(tr('En attente du moteur 3D ou chargement…', 'Waiting for the 3D engine or loading…'))
         threading.Thread(target=self.worker, args=(path,), daemon=True).start()
 
     def worker(self, path):
@@ -164,18 +174,25 @@ class Viewer(QMainWindow):
         try:
             with resources.lease(resources.HEAVY, 90):
                 if not resources.available():
-                    message = 'Réserve mémoire insuffisante. Fermez des applications.'
+                    message = tr('Réserve mémoire insuffisante. Fermez des applications.',
+                                 'Not enough free memory. Close some applications.')
                 else:
                     mesh = read_model(path)
                     self.report = diagnose(mesh)
         except TimeoutError:
-            message = 'Moteur 3D occupé. Réessayez dans un instant.'
+            message = tr('Moteur 3D occupé. Réessayez dans un instant.', '3D engine busy. Try again in a moment.')
         except Exception:
-            message = 'Lecture impossible : vérifiez le format et les limites (64 Mio Draco, 200 Mio sinon).'
+            mesh = None
+            message = path.name + tr(' : lecture impossible. Vérifiez le format et les limites (64 Mio Draco, 200 Mio sinon).',
+                                     ': cannot be read. Check the format and the limits (64 MiB Draco, 200 MiB otherwise).')
         self.canvas.loaded.emit(mesh, message)
 
     def finished(self, mesh, message):
         self.busy = False
+        if self.closing:
+            self.close()
+            QApplication.quit()
+            return
         self.statusBar().showMessage(message)
         if mesh is None:
             return
@@ -183,7 +200,7 @@ class Viewer(QMainWindow):
         self.canvas.reset_view()
         self.canvas.points = []
         self.details.setText(self.report)
-        self.setWindowTitle((self.path.name if self.path else 'Copie de l’aperçu') + ' — Draco Viewer')
+        self.setWindowTitle((self.path.name if self.path else tr('Copie de l’aperçu', 'Preview copy')) + ' — Draco Viewer')
         self.canvas.setFocus()
         if self.path:
             try:
@@ -193,11 +210,14 @@ class Viewer(QMainWindow):
 
     def closeEvent(self, event):
         if self.busy:
-            self.statusBar().showMessage('Attendez la fin du chargement avant de fermer.')
+            # La fenêtre disparaît tout de suite ; le processus finit sa lecture, efface ses temporaires, puis s'arrête.
+            self.closing = True
+            self.hide()
             event.ignore()
             return
         if self.canvas.renderer:
             self.canvas.renderer.close()
+            self.canvas.renderer = None
         super().closeEvent(event)
 
 
@@ -228,7 +248,8 @@ def main():
                 window.open_path(args.file.absolute())
             return app.exec()
     except TimeoutError:
-        QMessageBox.warning(None, 'Draco Viewer', f'Limite de {limit} fenêtres atteinte. Fermez une fenêtre.')
+        QMessageBox.warning(None, 'Draco Viewer', tr(f'Limite de {limit} fenêtres atteinte. Fermez une fenêtre.',
+                                                     f'Limit of {limit} windows reached. Close a window.'))
         return 1
 
 

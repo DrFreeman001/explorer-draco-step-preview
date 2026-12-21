@@ -71,8 +71,8 @@ windows=4
 reserveGiB=0
 ```
 
-- `previews`: 1–3 panes; thumbnails share the three slots and wait up to 3 s. Waiting panes retry every second without copying the stream before admission. `windows`: 1–8 standalone windows.
-- One heavy load per session across all modes. `reserveGiB`: physical reserve in GiB (1–1024; 0 = 10% of RAM rounded down to whole GiB, minimum 2 GiB). Available commit must also cover the reserve plus 3 GiB. This is a startup check, not a permanent reservation.
+- `previews`: 1–3 panes; thumbnails run one at a time, do not use these slots and wait up to 3 s for their turn. Waiting panes retry every second without copying the stream before admission. `windows`: 1–8 standalone windows.
+- One heavy load per session across all modes. `reserveGiB`: physical reserve in GiB (1–1024; 0 = 10% of RAM rounded down to whole GiB, minimum 2 GiB). 5 GiB of available commit is also required (3 GiB for the preview, 2 GiB of margin). Updates keep these settings. This is a startup check, not a permanent reservation.
 - 64 MiB for Draco, 200 MiB otherwise; up to 20 million vertices and 30 million faces, memory permitting. STL and blocks with distinct face colors may need three vertices per triangle. Each Explorer job is limited to 3 GiB and four processes; 90 s for startup or thumbnail generation, not viewing.
 - The keyboard works only after clicking in the model.
 - Large STEP files are slow: about 50 s for 142 MB. The mesh is kept for at most one hour so the thumbnail and the preview do not read it twice.
