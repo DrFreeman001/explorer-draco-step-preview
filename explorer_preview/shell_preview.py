@@ -64,7 +64,7 @@ PRESET_VIEWS = {0: DEFAULT_VIEW[:2], 1: (0., 90.), 2: (0., -90.), 3: (0., 0.), 4
                 6: (-90., 0.)}
 
 
-def load_model(path: Path):
+def load_model(path: Path, *, step_output=None):
     """Maillage complet du fichier (Draco, STEP, STL, OBJ ou 3MF), reconnu par son contenu et non par son nom."""
     path = Path(path)
     size = path.stat().st_size
@@ -73,7 +73,7 @@ def load_model(path: Path):
     if step_preview.is_step(head):
         if size > step_preview.MAX_INPUT:
             raise ValueError('Input exceeds preview limit')
-        return step_preview.mesh_step(path, path.with_name('model.mesh'))
+        return step_preview.mesh_step(path, step_output or path.with_name('model.mesh'))
     if head.startswith(b'DRACO'):
         if not 0 < size <= MAX_INPUT:
             raise ValueError('Input exceeds preview limit or is empty')
@@ -296,11 +296,15 @@ class Preview(QWidget):
     def ready(self, mesh, message):
         # Le contexte OpenGL se crée ici, sur le fil de l'interface.
         if mesh is not None:
+            if self.renderer is not None:
+                self.renderer.close()
+            self.renderer = self.triangles = None
             self.mesh = mesh
             self.info = describe(mesh)
             try:
                 self.renderer = gpu_rendering.MeshRenderer(mesh)
-                QApplication.instance().aboutToQuit.connect(self.renderer.close)
+                if self.parent_hwnd:
+                    QApplication.instance().aboutToQuit.connect(self.renderer.close)
             except RuntimeError:
                 self.triangles, reduced = sample_triangles(mesh)
                 message = SIMPLIFIED if reduced else ''

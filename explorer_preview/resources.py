@@ -54,3 +54,32 @@ def lease(name, timeout=0, slots=None):
         if time.monotonic() >= deadline:
             raise TimeoutError('Toutes les places sont occupées.')
         time.sleep(.05)
+
+
+def limits():
+    from pathlib import Path
+    config = Path(__file__).resolve().parents[1] / 'windows/preview/build/preview.ini'
+    values = {'windows': 4, 'reserveGiB': 0}
+    if sys.platform == 'win32':
+        for key, maximum in [('windows', 8), ('reserveGiB', 1024)]:
+            value = ct.windll.kernel32.GetPrivateProfileIntW('limits', key, values[key], str(config))
+            if 1 <= value <= maximum:
+                values[key] = value
+    return values
+
+
+def budget(total, free, commit, reserve):
+    reserve = reserve or max(2, int(total / 10))
+    return free >= reserve and commit >= reserve + 3
+
+
+def available():
+    if sys.platform != 'win32':
+        return True
+    class Status(ct.Structure):
+        _fields_ = [('size', ct.c_ulong), ('load', ct.c_ulong), ('sizes', ct.c_ulonglong * 7)]
+    mem = Status(ct.sizeof(Status))
+    if not ct.windll.kernel32.GlobalMemoryStatusEx(ct.byref(mem)):
+        return False
+    total, free, _, commit = [n / (1 << 30) for n in mem.sizes[:4]]
+    return budget(total, free, commit, limits()['reserveGiB'])

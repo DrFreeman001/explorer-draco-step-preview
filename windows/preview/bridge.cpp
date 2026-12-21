@@ -7,6 +7,7 @@
 #include <wincodec.h>
 #include <string>
 #include <atomic>
+#include <vector>
 #include "admission.h"
 
 static HMODULE module;
@@ -90,6 +91,11 @@ class Handler : public IInitializeWithStream,
             if (child) ::SetFocus(child);
             return 0;
         }
+        if (self && message == WM_APP + 2) {
+            if (self->ready && self->process && !self->openViewer())
+                MessageBoxW(hwnd, L"Impossible d’ouvrir Draco Viewer.", L"Aperçu 3D", MB_ICONWARNING);
+            return 0;
+        }
         if (self && message == WM_APP + 1) {
             MSG key{};
             key.hwnd = hwnd;
@@ -151,6 +157,42 @@ class Handler : public IInitializeWithStream,
             RemoveDirectoryW(dir.c_str());
             input.clear();
         }
+    }
+    // Lancer depuis l’hôte, hors du job éphémère. Le seul handle transmis
+    // est une vue en lecture du flux ; aucune donnée ne vient du message.
+    bool openViewer() {
+        wchar_t config[MAX_PATH], python[32768];
+        GetModuleFileNameW(module, config, MAX_PATH);
+        PathRemoveFileSpecW(config);
+        PathAppendW(config, L"preview.ini");
+        if (!GetPrivateProfileStringW(L"helper", L"python", L"", python, 32768, config)) return false;
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE file = CreateFileW(input.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, &sa,
+                                  OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof(si);
+        SIZE_T bytes = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+        std::vector<BYTE> storage(bytes);
+        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        bool ok = false;
+        if (InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes)) {
+            if (UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                          &file, sizeof(file), nullptr, nullptr)) {
+                auto cmd = quote(python) + L" -I -B -m explorer_preview.viewer_app --snapshot " +
+                           std::to_wstring(reinterpret_cast<uintptr_t>(file));
+                auto base = dir.substr(0, dir.find_last_of(L'\\'));
+                PROCESS_INFORMATION pi{};
+                ok = CreateProcessW(python, cmd.data(), nullptr, nullptr, TRUE,
+                                    EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, base.c_str(),
+                                    &si.StartupInfo, &pi) != FALSE;
+                if (ok) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+            }
+            DeleteProcThreadAttributeList(si.lpAttributeList);
+        }
+        CloseHandle(file);
+        return ok;
     }
     HRESULT launch(const std::wstring &args) {
         wchar_t config[MAX_PATH];

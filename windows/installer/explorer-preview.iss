@@ -55,6 +55,9 @@ en.FinishedLabel=[name] is installed.%n%n{cm:Finished}
 Source: "{#Stage}\windows\preview\build\DracoPreview.dll"; DestDir: "{app}\windows\preview\build"; Flags: ignoreversion restartreplace uninsrestartdelete
 Source: "{#Stage}\*"; Excludes: "DracoPreview.dll"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Icons]
+Name: "{autoprograms}\Draco Viewer"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -B -m explorer_preview.viewer_app"; WorkingDir: "{app}"
+
 [Run]
 Filename: "{app}\python\python.exe"; Parameters: "-I ""{app}\windows\preview\configure_installed.py"""; StatusMsg: "{cm:Registering}"; Flags: runhidden
 Filename: "{app}\python\python.exe"; Parameters: "-I ""{app}\windows\preview\register.py"" uninstall"; Flags: runhidden
