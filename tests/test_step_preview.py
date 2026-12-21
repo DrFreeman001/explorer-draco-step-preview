@@ -144,7 +144,6 @@ def test_cache_keeps_few_recent_meshes(tmp_path):
 def test_second_reading_of_a_slow_file_comes_from_the_cache(tmp_path, monkeypatch):
     job = tmp_path / 'DracoConvPreview' / '{12345678-1234-1234-1234-123456789ABC}'
     job.mkdir(parents=True)
-    monkeypatch.setattr(step_preview, 'CACHE_MIN_SECONDS', 0)
     first = step_preview.mesh_step(BLOCK, job / 'model.mesh')
     cached = list((tmp_path / 'DracoConvPreview' / 'mesh-cache').iterdir())
     assert len(cached) == 1 and not (job / 'model.mesh').exists()
@@ -158,8 +157,26 @@ def test_second_reading_of_a_slow_file_comes_from_the_cache(tmp_path, monkeypatc
 
 
 @needs_tool
-def test_fast_readings_are_not_cached(tmp_path):
+def test_fast_readings_are_cached_too(tmp_path):
     job = tmp_path / 'DracoConvPreview' / '{12345678-1234-1234-1234-123456789ABC}'
     job.mkdir(parents=True)
     step_preview.mesh_step(BLOCK, job / 'model.mesh')
-    assert not (tmp_path / 'DracoConvPreview' / 'mesh-cache').exists()
+    assert (tmp_path / 'DracoConvPreview' / 'mesh-cache').exists()
+
+
+@needs_tool
+def test_concurrent_step(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    calls = []
+    original = step_preview.subprocess.run
+    def counted(*args, **kwargs):
+        calls.append(args)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(step_preview.subprocess, 'run', counted)
+    jobs = [tmp_path / 'DracoConvPreview' / str(n) for n in range(2)]
+    for job in jobs:
+        job.mkdir(parents=True)
+    with ThreadPoolExecutor(2) as pool:
+        meshes = list(pool.map(lambda job: step_preview.mesh_step(BLOCK, job / 'model.mesh'), jobs))
+    assert np.array_equal(meshes[0].faces, meshes[1].faces)
+    assert len(calls) == 1

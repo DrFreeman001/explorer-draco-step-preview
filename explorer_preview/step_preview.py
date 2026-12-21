@@ -5,6 +5,7 @@ job Windows. Il écrit un maillage compact que l'on relit et vérifie ici.
 """
 from __future__ import annotations
 from pathlib import Path
+from explorer_preview.resources import lease
 import hashlib
 import os
 import re
@@ -25,7 +26,6 @@ _ERRORS = {2: 'Invalid STEP input', 3: 'STEP file has no surfaces', 4: 'STEP mod
 
 # Explorer demande la miniature et l'aperçu séparément : sans cache, un gros assemblage est lu deux fois de suite.
 # Le maillage d'une lecture longue est donc gardé un court moment, sous l'empreinte du contenu du fichier.
-CACHE_MIN_SECONDS = 5
 CACHE_SECONDS = 3600
 CACHE_ENTRIES = 2
 _CACHED = re.compile(r'[0-9a-f]{64}\.mesh')
@@ -52,9 +52,12 @@ def prune_cache(cache: Path, now: float | None = None) -> None:
         entries = [p for p in cache.iterdir() if _CACHED.fullmatch(p.name) and p.is_file() and not p.is_symlink()]
     except OSError:
         return
-    entries.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    for rank, entry in enumerate(entries):
-        if rank >= CACHE_ENTRIES or now - entry.stat().st_mtime > CACHE_SECONDS:
+    try:
+        dated = sorted(((p.stat().st_mtime, p) for p in entries), reverse=True)
+    except OSError:
+        return
+    for rank, (stamp, entry) in enumerate(dated):
+        if rank >= CACHE_ENTRIES or now - stamp > CACHE_SECONDS:
             try:
                 entry.unlink()
             except OSError:
@@ -92,26 +95,34 @@ def mesh_step(source: Path, output: Path, tool: Path = STEP_TOOL, timeout: float
     tool, output = Path(tool), Path(output)
     if not tool.exists():
         raise ValueError('STEP reader is not installed')
-    cache, entry = _cache_dir(output), None
-    if cache is not None:
+    cache = _cache_dir(output)
+    if cache is None:
+        return _convert(source, output, tool, timeout, None)
+    digest = _digest(source)
+    with lease(r'Local\DracoStepMesh-' + digest[:24], timeout):
         prune_cache(cache)
-        entry = cache / (_digest(source) + '.mesh')
+        return _convert(source, output, tool, timeout, cache / (digest + '.mesh'))
+
+
+def _convert(source, output, tool, timeout, entry):
+    if entry is not None:
         if entry.is_file() and not entry.is_symlink():
             try:
                 return read_mesh_file(entry)
             except (OSError, ValueError):
                 entry.unlink(missing_ok=True)
-    started = time.monotonic()
     try:
         result = subprocess.run([str(tool), str(source), str(output)], capture_output=True, timeout=timeout,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode:
             raise ValueError(_ERRORS.get(result.returncode, f'STEP reader failed ({result.returncode})'))
         mesh = read_mesh_file(output)
-        if entry is not None and time.monotonic() - started >= CACHE_MIN_SECONDS:
+        if entry is not None:
+            cache = entry.parent
             try:
                 cache.mkdir(exist_ok=True)
                 os.replace(output, entry)
+                prune_cache(cache)
             except OSError:
                 pass
         return mesh
