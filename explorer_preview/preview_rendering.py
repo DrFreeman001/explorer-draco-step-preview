@@ -27,18 +27,20 @@ class DisplayMesh:
     unit_mm: float = 1.0  # millimètres par unité du fichier (1 pour STL, OBJ, Draco, STEP)
 
 
-def prepare_arrays(points, faces):
+def prepare_arrays(points, faces, *, cloud=False):
     points, faces = np.asarray(points), np.asarray(faces)
     if points.ndim != 2 or points.shape[1] != 3 or not 0 < len(points) <= MAX_VERTICES:
         raise ValueError('Invalid vertex count or shape')
-    if faces.ndim != 2 or faces.shape[1] != 3 or not 0 < len(faces) <= MAX_FACES:
+    if faces.ndim != 2 or faces.shape[1] != 3 or not int(not cloud) <= len(faces) <= MAX_FACES:
         raise ValueError('Invalid face count or shape')
-    if not np.issubdtype(faces.dtype, np.integer) or faces.min() < 0 or faces.max() >= len(points):
+    if not np.issubdtype(faces.dtype, np.integer) or (len(faces) and (faces.min() < 0 or faces.max() >= len(points))):
         raise ValueError('Invalid face indices')
     if not np.isfinite(points).all():
         raise ValueError('Non-finite geometry')
     low, high = points.min(axis=0).astype(np.float64), points.max(axis=0).astype(np.float64)
     scale = float(np.max(high - low))
+    if cloud and scale == 0:
+        scale = 1.
     if not np.isfinite(scale) or scale <= 0:
         raise ValueError('Empty geometry bounds')
     # Normalize in bounded chunks, avoiding a full float64 temporary.
@@ -59,8 +61,13 @@ def decode_mesh(data):
         raise ValueError('Invalid Draco input') from exc
     faces = getattr(mesh, 'faces', None)
     if faces is None or not len(faces):
-        raise ValueError('Draco point clouds are not supported by this preview')
-    return prepare_arrays(mesh.points, faces)
+        result = prepare_arrays(mesh.points, np.empty((0, 3), np.uint32), cloud=True)
+    else:
+        result = prepare_arrays(mesh.points, faces)
+    colors = getattr(mesh, 'colors', None)
+    if colors is not None and len(colors) == len(result.positions):
+        result.colors = np.ascontiguousarray(colors, dtype=np.uint8)
+    return result
 
 
 _VERTEX = '''#version 120
@@ -116,7 +123,10 @@ class MeshRenderer:
             self.gl.initializeOpenGLFunctions()
             self.driver = self.gl.glGetString(0x1F01)
             self.program = QOpenGLShaderProgram()
+            self.points = len(mesh.positions) if not len(mesh.faces) else 0
             for stage, code in [(QOpenGLShader.ShaderTypeBit.Vertex, _VERTEX), (QOpenGLShader.ShaderTypeBit.Fragment, _FRAGMENT)]:
+                if self.points and stage == QOpenGLShader.ShaderTypeBit.Fragment:
+                    code = '#version 120\nvarying vec4 surfaceColor; void main(){gl_FragColor=surfaceColor;}'
                 if not self.program.addShaderFromSourceCode(stage, code):
                     raise RuntimeError('OpenGL shader unavailable: ' + self.program.log())
             self.program.bindAttributeLocation('position', 0)
@@ -136,6 +146,8 @@ class MeshRenderer:
                 self.buffers.append(buffer)
                 if not buffer.create() or not buffer.bind():
                     raise RuntimeError('OpenGL buffer unavailable')
+                if not array.nbytes:
+                    continue
                 buffer.allocate(array.nbytes)
                 buffer.write(0, VoidPtr(array.ctypes.data, array.nbytes), array.nbytes)
                 if self.gl.glGetError():
@@ -152,7 +164,7 @@ class MeshRenderer:
         finally:
             self.context.doneCurrent()
 
-    def render(self, width, height, yaw=30., pitch=-20., zoom=1., up='y'):
+    def render(self, width, height, yaw=30., pitch=-20., zoom=1., up='y', pan=(0., 0.)):
         """up='z' tient debout un modèle d'impression 3D (Z vertical, comme dans les trancheurs)."""
         if up not in ('y', 'z'):
             raise ValueError('Vertical axis must be y or z')
@@ -195,11 +207,14 @@ class MeshRenderer:
             projection = QMatrix4x4()
             zoom = float(np.clip(zoom, .2, 5.))
             extent = .5 / (.72 * zoom)
+            projection.translate(2 * float(pan[0]) / width, -2 * float(pan[1]) / height, 0.)
             projection.ortho(-extent*width/min(width,height), extent*width/min(width,height), -extent*height/min(width,height), extent*height/min(width,height), -10, 10)
             self.program.setUniformValue('rotation', rotation)
             self.program.setUniformValue('projection', projection)
             gl.glDisable(0x0BE2)  # mélange
             gl.glDepthMask(True)
+            if self.points:
+                gl.glDrawArrays(0, 0, self.points)  # GL_POINTS
             if self.opaque:
                 gl.glDrawElements(0x0004, self.opaque, 0x1405, VoidPtr(0))
             if self.opaque < self.count:
@@ -235,5 +250,3 @@ class MeshRenderer:
 
     def __exit__(self, *_):
         self.close()
-
-

@@ -16,7 +16,8 @@ def stored(tmp_path, data=None):
 
 def test_invalid_and_point_cloud():
     with pytest.raises(ValueError): prepare_mesh(b'invalid')
-    with pytest.raises(ValueError, match='point'): prepare_mesh(DracoPy.encode(np.array([[0.,0.,0.],[1.,1.,1.]])))
+    points, reduced = prepare_mesh(DracoPy.encode(np.array([[0.,0.,0.],[1.,1.,1.]])))
+    assert points.shape == (2, 1, 3) and not reduced
 
 
 def test_projection_does_not_mutate_and_face_cap():

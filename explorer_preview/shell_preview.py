@@ -9,7 +9,7 @@ import threading
 import numpy as np
 from PySide6.QtCore import Qt, QPoint, QPointF, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QWidget, QToolButton, QMenu, QVBoxLayout
 from explorer_preview import preview_rendering as gpu_rendering
 from explorer_preview import mesh_formats, preview_temp, step_preview
 
@@ -52,6 +52,8 @@ def describe(mesh, french: bool = FRENCH) -> str:
         size = [v * mesh.unit_mm for v in mesh.size]
         decimals = 2 if max(size) < 10 else 1
         parts.append(' × '.join(number(v, decimals) for v in size) + ' mm')
+    if not len(mesh.faces):
+        return ' · '.join(parts + [number(len(mesh.positions), 0) + ' points'])
     parts.append(number(len(mesh.faces), 0) + ' ' + TEXTS[french]['triangles'])
     return ' · '.join(parts)
 # Vue de trois quarts, légèrement par-dessus (lacet, tangage, zoom).
@@ -94,13 +96,16 @@ def prepare_mesh(data: bytes, face_limit: int = 12000, up: str = UP_AXIS):
 def sample_triangles(mesh, face_limit: int = 12000, up: str = UP_AXIS):
     """Échantillon de faces pour le dessin de secours, quand OpenGL manque."""
     faces = mesh.faces
+    if not len(faces):
+        faces = np.arange(0, len(mesh.positions), max(1, math.ceil(len(mesh.positions) / face_limit)))[:, None]
+        face_limit = max(face_limit, len(faces))
     reduced = len(faces) > face_limit
     faces = faces[::max(1, math.ceil(len(faces) / face_limit))]
     triangles = mesh.positions[faces].astype(np.float64)
     if up == 'z':
         # Rotation de -90° autour de X : Z devient la verticale de l'écran.
         triangles = np.stack([triangles[..., 0], triangles[..., 2], -triangles[..., 1]], axis=-1)
-    return triangles, reduced
+    return triangles, reduced if len(mesh.faces) else len(faces) < len(mesh.positions)
 
 
 def view_matrix(yaw: float, pitch: float, up: str = UP_AXIS) -> np.ndarray:
@@ -119,25 +124,37 @@ def to_screen(points, width, height, yaw, pitch, zoom):
     return width / 2 + turned[..., 0] * scale, height / 2 - turned[..., 1] * scale, turned[..., 2]
 
 
-def pick(mesh, x, y, width, height, yaw, pitch, zoom):
-    """Point de la surface sous le pixel (x, y), en coordonnées normalisées du maillage ; None si rien."""
-    sx, sy, depth = to_screen(mesh.positions, width, height, yaw, pitch, zoom)
-    faces = mesh.faces.reshape(-1, 3)
-    ax, bx, cx = sx[faces[:, 0]], sx[faces[:, 1]], sx[faces[:, 2]]
-    ay, by, cy = sy[faces[:, 0]], sy[faces[:, 1]], sy[faces[:, 2]]
+PICK_CHUNK = 50000
+
+
+def pick(mesh, x, y, width, height, yaw, pitch, zoom, offset=(0, 0)):
+    x, y = x - offset[0], y - offset[1]
+    nearest, depth = None, -np.inf
+    for start in range(0, len(mesh.faces), PICK_CHUNK):
+        triangles = mesh.positions[mesh.faces[start:start + PICK_CHUNK]]
+        result = _hit(triangles, x, y, width, height, yaw, pitch, zoom)
+        if result is not None and result[0] > depth:
+            depth, nearest = result
+    return nearest
+
+
+def _hit(triangles, x, y, width, height, yaw, pitch, zoom):
+    sx, sy, depth = to_screen(triangles, width, height, yaw, pitch, zoom)
+    ax, bx, cx = sx.T
+    ay, by, cy = sy.T
     den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
     with np.errstate(divide='ignore', invalid='ignore'):
         u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / den
         v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / den
-    w = 1 - u - v
+        w = 1 - u - v
     inside = (np.abs(den) > 1e-12) & (u >= -1e-6) & (v >= -1e-6) & (w >= -1e-6)
     if not inside.any():
         return None
     hits = np.nonzero(inside)[0]
-    z = u[hits] * depth[faces[hits, 0]] + v[hits] * depth[faces[hits, 1]] + w[hits] * depth[faces[hits, 2]]
-    best = hits[int(np.argmax(z))]
-    a, b, c = (mesh.positions[faces[best, k]].astype(np.float64) for k in range(3))
-    return u[best] * a + v[best] * b + w[best] * c
+    weights = np.column_stack((u[hits], v[hits], w[hits]))
+    z = (weights * depth[hits]).sum(axis=1)
+    best = int(np.argmax(z))
+    return z[best], weights[best] @ triangles[hits[best]]
 
 
 def mm_per_unit(mesh) -> float:
@@ -152,10 +169,16 @@ def project(triangles, yaw=30., pitch=-20., zoom=1.):
     return triangles @ (rx @ ry).T * np.clip(zoom, .2, 5.)
 
 
-def paint_mesh(painter, triangles, width, height, yaw=30., pitch=-20., zoom=1.):
+def paint_mesh(painter, triangles, width, height, yaw=30., pitch=-20., zoom=1., pan=(0, 0)):
     painter.fillRect(0, 0, width, height, QColor('#eef1f5'))
+    painter.translate(float(pan[0]), float(pan[1]))
     transformed = project(triangles, yaw, pitch, zoom)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if transformed.shape[1] == 1:
+        painter.setPen(QPen(QColor('#4187cd'), 3))
+        for x, y, _ in transformed[:, 0]:
+            painter.drawPoint(QPointF(width/2+x*min(width,height)*.72, height/2-y*min(width,height)*.72))
+        return
     painter.setPen(Qt.PenStyle.NoPen)
     for tri in transformed[np.argsort(transformed[:,:,2].mean(axis=1))]:
         normal = np.cross(tri[1]-tri[0], tri[2]-tri[0])
@@ -190,6 +213,8 @@ def render_thumbnail(source: Path, size: int):
 
 
 class Preview(QWidget):
+    pan = (0., 0.)
+    pivot = None
     loaded = Signal(object, str)
 
     def __init__(self, source, parent_hwnd):
@@ -208,6 +233,9 @@ class Preview(QWidget):
         self.source = source
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.loaded.connect(self.ready)
+        self.make_hud()
+        if not parent_hwnd:
+            return
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint)
         self.resize(480, 400)
         hwnd = int(self.winId())
@@ -227,6 +255,38 @@ class Preview(QWidget):
         self.show()
         threading.Thread(target=self.load, args=(source,), daemon=True).start()
 
+    def make_hud(self):
+        self.hud = QWidget(self)
+        layout = QVBoxLayout(self.hud)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(2)
+        def button(label, action=None):
+            b = QToolButton(self.hud)
+            b.setText(label)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setAutoRaise(True)
+            if action:
+                b.clicked.connect(action)
+            layout.addWidget(b, alignment=Qt.AlignmentFlag.AlignRight)
+            return b
+        button('Recadrer', self.reset_view)
+        views = button('Vues')
+        menu = QMenu(views)
+        for n, label in enumerate(('Dessus', 'Dessous', 'Face', 'Arrière', 'Gauche', 'Droite'), 1):
+            menu.addAction(f'{n} · {label}', lambda checked=False, k=n: self.view(k))
+        views.setMenu(menu)
+        views.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        button('Mesurer', self.toggle_measure)
+        if self.parent_hwnd:
+            button('↗', self.open_viewer).setToolTip('Ouvrir dans une fenêtre dédiée')
+        self.hud.adjustSize()
+
+    def resizeEvent(self, event):
+        self.hud.move(max(0, self.width() - self.hud.width() - 6), 6)
+
+    def open_viewer(self):
+        ctypes.windll.user32.PostMessageW(ctypes.c_void_p(self.parent_hwnd), 0x8002, 0, 0)
+
     def load(self, source):
         try:
             self.loaded.emit(load_model(Path(source)), '')
@@ -245,7 +305,8 @@ class Preview(QWidget):
                 self.triangles, reduced = sample_triangles(mesh)
                 message = SIMPLIFIED if reduced else ''
         self.message = message
-        Path(self.source).with_name("ready").touch()
+        if self.parent_hwnd:
+            Path(self.source).with_name("ready").touch()
         self.update()
 
     def has_model(self):
@@ -264,23 +325,28 @@ class Preview(QWidget):
             QApplication.quit()
             return
         ratio = self.devicePixelRatioF()
-        self.setGeometry(0,0,round(rect.right / ratio),round(rect.bottom / ratio))
+        size = (round(rect.right / ratio), round(rect.bottom / ratio))
+        if min(size) > 0 and self.geometry().getRect() != (0, 0, *size):
+            self.setGeometry(0, 0, *size)
 
     def paintEvent(self, event):
         painter = QPainter(self)
         if self.renderer is not None:
             ratio = self.devicePixelRatioF()
-            width = max(1, min(2048, round(self.width() * ratio)))
-            height = max(1, min(2048, round(self.height() * ratio)))
+            ratio = min(ratio, 2048 / max(1, self.width(), self.height()))
+            width, height = max(1, round(self.width()*ratio)), max(1, round(self.height()*ratio))
             try:
-                image = self.renderer.render(width, height, self.yaw, self.pitch, self.zoom, up=UP_AXIS)
+                pan = tuple(x * ratio for x in self.offset())
+                image = self.renderer.render(width, height, self.yaw, self.pitch, self.zoom, up=UP_AXIS, pan=pan)
                 image.setDevicePixelRatio(ratio)
                 painter.drawImage(self.rect(), image)
             except RuntimeError as exc:
                 painter.fillRect(self.rect(), QColor('#eef1f5'))
                 self.message = str(exc)
         elif self.triangles is not None:
-            paint_mesh(painter,self.triangles,self.width(),self.height(),self.yaw,self.pitch,self.zoom)
+            painter.save()
+            paint_mesh(painter, self.triangles, self.width(), self.height(), self.yaw, self.pitch, self.zoom, self.offset())
+            painter.restore()
         else:
             painter.fillRect(self.rect(), QColor('#eef1f5'))
         self.paint_measure(painter)
@@ -304,6 +370,9 @@ class Preview(QWidget):
         if not self.points or self.mesh is None:
             return
         sx, sy, _ = to_screen(np.array(self.points), self.width(), self.height(), self.yaw, self.pitch, self.zoom)
+        px, py = self.offset()
+        sx += px
+        sy += py
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(QPen(QColor('#d6336c'), 2))
         if len(self.points) == 2:
@@ -322,7 +391,23 @@ class Preview(QWidget):
             painter.setPen(QColor('white'))
             painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
+    def offset(self):
+        if self.pivot is None:
+            return self.pan
+        x, y, _ = view_matrix(self.yaw, self.pitch) @ self.pivot
+        scale = min(self.width(), self.height()) * .72 * self.zoom
+        return self.pan[0] - x * scale, self.pan[1] + y * scale
+
+    def mouseDoubleClickEvent(self, event):
+        if self.mesh is not None and not self.measuring and event.button() == Qt.MouseButton.LeftButton:
+            hit = pick(self.mesh, event.position().x(), event.position().y(), self.width(), self.height(),
+                       self.yaw, self.pitch, self.zoom, self.offset())
+            if hit is not None:
+                self.pivot, self.pan = hit, (0., 0.)
+                self.update()
+
     def mousePressEvent(self, event):
+        self.panning = event.button() != Qt.MouseButton.LeftButton or bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self.drag = event.position()
         self.press = event.position()
         self.setFocus()
@@ -330,12 +415,12 @@ class Preview(QWidget):
     def mouseReleaseEvent(self, event):
         self.drag = None
         start, self.press = self.press, None
-        if not (self.measuring and self.mesh is not None and start is not None):
+        if self.panning or not (self.measuring and self.mesh is not None and start is not None):
             return
         if (event.position() - start).manhattanLength() > 4:
             return  # c'était une rotation, pas un clic
         point = pick(self.mesh, event.position().x(), event.position().y(), self.width(), self.height(),
-                     self.yaw, self.pitch, self.zoom)
+                     self.yaw, self.pitch, self.zoom, self.offset())
         if point is None:
             return
         self.points = [point] if len(self.points) != 1 else self.points + [point]
@@ -344,40 +429,60 @@ class Preview(QWidget):
     def mouseMoveEvent(self, event):
         if self.drag is not None:
             delta = event.position() - self.drag
-            self.yaw += delta.x() * .5
-            self.pitch += delta.y() * .5
+            if self.panning:
+                self.pan = self.pan[0] + delta.x(), self.pan[1] + delta.y()
+            else:
+                self.orbit(delta.x(), delta.y())
             self.drag = event.position()
             self.update()
 
-    def wheelEvent(self, event):
-        self.zoom = float(np.clip(self.zoom * 1.15 ** (event.angleDelta().y()/120), .2, 5))
+    def orbit(self, dx, dy):
+        self.yaw += dx * .5
+        self.pitch = float(np.clip(self.pitch + dy * .5, -89.9, 89.9))
+
+    def zoom_at(self, pos, factor):
+        new = float(np.clip(self.zoom * factor, .2, 5))
+        ratio = new / self.zoom
+        self.pan = tuple(p * ratio + (1 - ratio) * x for p, x in zip(
+            self.pan, (pos.x() - self.width()/2, pos.y() - self.height()/2)))
+        self.zoom = new
         self.update()
 
+    def wheelEvent(self, event):
+        self.zoom_at(event.position(), 1.15 ** (event.angleDelta().y()/120))
+
     def focusNextPrevChild(self, forward):
+        if not self.parent_hwnd:
+            return super().focusNextPrevChild(forward)
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
         user32.PostMessageW(self.parent_hwnd, 0x8001, 0x09, 0)
         return True
 
+    def reset_view(self):
+        self.yaw, self.pitch, self.zoom = DEFAULT_VIEW
+        self.pan, self.pivot = (0., 0.), None
+        self.update()
+
+    def view(self, n):
+        self.yaw, self.pitch = PRESET_VIEWS[n]
+        self.update()
+
+    def toggle_measure(self):
+        self.measuring = not self.measuring
+        self.points = []
+        self.update()
+
     def keyPressEvent(self, event):
         key = event.key()
-        if key == Qt.Key.Key_M:
-            self.measuring = not self.measuring
-            self.points = []
-            self.update()
-        elif key == Qt.Key.Key_Escape and self.measuring:
-            self.measuring = False
-            self.points = []
-            self.update()
-        elif key == Qt.Key.Key_R:
-            self.yaw, self.pitch, self.zoom = DEFAULT_VIEW
-            self.update()
-        elif Qt.Key.Key_0 <= key <= Qt.Key.Key_6:
-            # Vue prédéfinie : le zoom reste celui choisi, sauf pour la vue de départ.
-            self.yaw, self.pitch = PRESET_VIEWS[key - Qt.Key.Key_0]
-            if key == Qt.Key.Key_0:
-                self.zoom = DEFAULT_VIEW[2]
-            self.update()
+        if key == Qt.Key.Key_M or (key == Qt.Key.Key_Escape and self.measuring):
+            self.toggle_measure()
+        elif key == Qt.Key.Key_H:
+            self.hud.setVisible(self.hud.isHidden())
+        elif key in (Qt.Key.Key_R, Qt.Key.Key_0, Qt.Key.Key_F):
+            self.reset_view()
+        elif Qt.Key.Key_1 <= key <= Qt.Key.Key_6:
+            self.view(key - Qt.Key.Key_0)
         else:
             super().keyPressEvent(event)
 

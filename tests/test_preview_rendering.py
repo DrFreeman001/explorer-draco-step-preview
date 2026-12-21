@@ -80,8 +80,8 @@ def test_invalid_draco_and_point_cloud():
     r = renderer()
     with pytest.raises(ValueError, match='Invalid Draco'):
         r.decode_mesh(b'bad')
-    with pytest.raises(ValueError, match='point clouds'):
-        r.decode_mesh(DracoPy.encode(np.array([[0.,0.,0.],[1.,1.,1.]])))
+    cloud = r.decode_mesh(DracoPy.encode(np.array([[0.,0.,0.],[1.,1.,1.]])))
+    assert cloud.faces.shape == (0, 3) and len(cloud.positions) == 2
 
 
 def native_gpu_test(request):
