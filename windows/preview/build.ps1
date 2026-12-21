@@ -1,7 +1,7 @@
 # Compile l'extension Explorateur : DLL, sondes de contrôle et lecteur STEP.
 # -StepOnly  : ne recompile que le lecteur STEP (la DLL est verrouillée tant qu'Explorer l'a chargée).
 # -CheckOnly : compile bridge.cpp sans édition de liens, pour vérifier le code sans toucher à la DLL installée.
-param([switch]$StepOnly, [switch]$CheckOnly)
+param([switch]$StepOnly, [switch]$CheckOnly, [switch]$AdmissionOnly)
 $ErrorActionPreference='Stop'
 
 # Outils Microsoft C++ et SDK Windows : les plus récents installés, trouvés par vswhere et le registre.
@@ -19,6 +19,13 @@ $env:LIB="$vc/lib/x64;$sdk/Lib/$version/ucrt/x64;$sdk/Lib/$version/um/x64"
 $build="$PSScriptRoot/build"
 New-Item -ItemType Directory -Force $build | Out-Null
 
+if($AdmissionOnly -or (-not $CheckOnly -and -not $StepOnly)){
+ & $cl /nologo /utf-8 /EHsc /std:c++17 /W4 "$PSScriptRoot/probes/admission_probe.cpp" /Fo"$build/admission_probe.obj" /Fe"$build/admission_probe.exe" /link advapi32.lib
+ if($LASTEXITCODE){throw 'Compilation de la sonde impossible'}
+ & "$build/admission_probe.exe"
+ if($LASTEXITCODE){throw 'Échec de la sonde admission'}
+ if($AdmissionOnly){return}
+}
 if($CheckOnly){
  & $cl /nologo /utf-8 /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE /c "$PSScriptRoot/bridge.cpp" /Fo"$build/bridge-check.obj"
  if($LASTEXITCODE){throw 'Bridge compile failed'}

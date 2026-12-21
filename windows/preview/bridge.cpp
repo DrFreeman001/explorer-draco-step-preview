@@ -7,6 +7,7 @@
 #include <wincodec.h>
 #include <string>
 #include <atomic>
+#include "admission.h"
 
 static HMODULE module;
 static std::atomic<long> objects{0};
@@ -16,10 +17,10 @@ static const CLSID previewId = {0x06b7d1b9, 0xcdef, 0x4966, {0x87, 0x02, 0x88, 0
 static const wchar_t* text(int id) {
     static const bool french = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_FRENCH;
     static const wchar_t* const fr[] = {L"Chargement…", L"Aperçu indisponible : chargement interrompu ou limite atteinte.",
-                                        L"Un autre aperçu 3D est déjà ouvert dans une autre fenêtre.",
+                                        L"En attente d’une place ou de mémoire disponible. Reprise automatique…",
                                         L"Aperçu indisponible : impossible de lancer le processus."};
     static const wchar_t* const en[] = {L"Loading…", L"Preview unavailable: loading interrupted or limit reached.",
-                                        L"Another 3D preview is already open in another window.",
+                                        L"En attente de ressources. Reprise automatique…",
                                         L"Preview unavailable: cannot start the helper process."};
     return (french ? fr : en)[id];
 }
@@ -50,7 +51,10 @@ class Handler : public IInitializeWithStream,
     long refs = 1;
     bool thumbnail;
     std::wstring dir, input;
-    HANDLE job = nullptr, process = nullptr, previewGate = nullptr, lease = nullptr;
+    HANDLE job = nullptr, process = nullptr, lease = nullptr;
+    Slot slot, heavy;
+    IStream *pending = nullptr;
+    bool waiting = false;
     ULONGLONG started = 0;
     bool ready = false;
     HWND parent = nullptr, window = nullptr;
@@ -67,11 +71,9 @@ class Handler : public IInitializeWithStream,
             CloseHandle(process);
             process = nullptr;
         }
-        if (previewGate) {
-            ReleaseMutex(previewGate);
-            CloseHandle(previewGate);
-            previewGate = nullptr;
-        }
+        waiting = false;
+        heavy.reset();
+        slot.reset();
     }
     static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         auto self = reinterpret_cast<Handler *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -119,8 +121,9 @@ class Handler : public IInitializeWithStream,
         return DefWindowProcW(hwnd, message, wp, lp);
     }
     void monitor() {
+        if (waiting) { startPreview(); return; }
         if (!process) return;
-        if (GetFileAttributesW((dir + L"\\ready").c_str()) != INVALID_FILE_ATTRIBUTES) ready = true;
+        if (!ready && GetFileAttributesW((dir + L"\\ready").c_str()) != INVALID_FILE_ATTRIBUTES) { ready = true; heavy.reset(); }
         if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0 || (!ready && GetTickCount64() - started > 90000)) {
             stopHelper();
             SetWindowTextW(window, text(TEXT_INTERRUPTED));
@@ -128,15 +131,7 @@ class Handler : public IInitializeWithStream,
     }
     void cleanup() {
         stopHelper();
-        if (job) {
-            CloseHandle(job);
-            job = nullptr;
-        }
-        if (process) {
-            WaitForSingleObject(process, 1500);
-            CloseHandle(process);
-            process = nullptr;
-        }
+        if (pending) { pending->Release(); pending = nullptr; }
         if (window) {
             DestroyWindow(window);
             window = nullptr;
@@ -166,16 +161,18 @@ class Handler : public IInitializeWithStream,
         GetPrivateProfileStringW(L"helper", L"python", L"", python, 32768, config);
         GetPrivateProfileStringW(L"helper", L"script", L"", script, 32768, config);
         if (!*python || !*script) return E_UNEXPECTED;
-        if (!thumbnail) {
-            previewGate = CreateMutexW(nullptr, FALSE, L"Local\\DracoConvPreview-06B7D1B9");
-            if (!previewGate) return error();
-            DWORD wait = WaitForSingleObject(previewGate, 0);
-            if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
-                CloseHandle(previewGate);
-                previewGate = nullptr;
-                return HRESULT_FROM_WIN32(ERROR_BUSY);
-            }
+        UINT limit = GetPrivateProfileIntW(L"limits", L"previews", 3, config);
+        if (limit < 1 || limit > 3) limit = 1;
+        if (!heavy.take(L"Local\\DracoHeavyLoad-06B7D1B9")) return HRESULT_FROM_WIN32(ERROR_BUSY);
+        if (!available(config) || !slot.acquire(L"Local\\DracoPreviewSlot-06B7D1B9-", thumbnail ? 3 : limit)) {
+            heavy.reset();
+            return HRESULT_FROM_WIN32(ERROR_BUSY);
         }
+        IStream *source = pending;
+        pending = nullptr;
+        HRESULT copied = copyStream(source);
+        source->Release();
+        if (FAILED(copied)) return copied;
         job = CreateJobObjectW(nullptr, nullptr);
         if (!job) return error();
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -186,6 +183,7 @@ class Handler : public IInitializeWithStream,
         limits.BasicLimitInformation.ActiveProcessLimit = 4;
         if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return error();
         std::wstring cmd = quote(python) + L" -I -B " + quote(script) + L" --input " + quote(input) + L" " + args;
+        if (thumbnail) cmd += L" --output " + quote(dir + L"\\thumb.png");
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
@@ -244,8 +242,13 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Initialize(IStream *stream, DWORD mode) override {
         if (!stream) return E_POINTER;
-        if (!input.empty()) return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
+        if (pending || !input.empty()) return HRESULT_FROM_WIN32(ERROR_ALREADY_INITIALIZED);
         if (mode & STGM_READWRITE) return STG_E_ACCESSDENIED;
+        stream->AddRef();
+        pending = stream;
+        return S_OK;
+    }
+    HRESULT copyStream(IStream *stream) {
         PWSTR low = nullptr;
         HRESULT hr = SHGetKnownFolderPath(FOLDERID_LocalAppDataLow, 0, nullptr, &low);
         if (FAILED(hr)) return hr;
@@ -306,16 +309,15 @@ public:
         if (!out || !alpha) return E_POINTER;
         *out = nullptr;
         *alpha = WTSAT_UNKNOWN;
-        if (input.empty()) return E_UNEXPECTED;
-        HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\DracoConvThumbnail-47E7A10B");
-        if (!mutex) return error();
-        DWORD wait = WaitForSingleObject(mutex, 0);
-        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
-            CloseHandle(mutex);
-            return HRESULT_FROM_WIN32(ERROR_BUSY);
+        if (!pending) return E_UNEXPECTED;
+        HRESULT hr;
+        auto deadline = GetTickCount64() + 3000;
+        for (;;) {
+            hr = launch(L"--size " + std::to_wstring(cx));
+            if (hr != HRESULT_FROM_WIN32(ERROR_BUSY) || !pending || GetTickCount64() >= deadline) break;
+            Sleep(100);
         }
         std::wstring output = dir + L"\\thumb.png";
-        HRESULT hr = launch(L"--output " + quote(output) + L" --size " + std::to_wstring(cx));
         if (SUCCEEDED(hr)) {
             if (WaitForSingleObject(process, 90000) != WAIT_OBJECT_0)
                 hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
@@ -369,8 +371,6 @@ public:
             if (decoder) decoder->Release();
             if (factory) factory->Release();
         }
-        ReleaseMutex(mutex);
-        CloseHandle(mutex);
         cleanup();
         return hr;
     }
@@ -388,7 +388,7 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DoPreview() override {
-        if (!parent || input.empty()) return E_UNEXPECTED;
+        if (!parent || !pending) return E_UNEXPECTED;
         if (window) return S_FALSE;
         WNDCLASSW cls{};
         cls.lpfnWndProc = procedure;
@@ -400,8 +400,14 @@ public:
                                  WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_TABSTOP, rect.left, rect.top,
                                  rect.right - rect.left, rect.bottom - rect.top, parent, nullptr, module, this);
         if (!window) return error();
+        return startPreview();
+    }
+    HRESULT startPreview() {
+        waiting = false;
         HRESULT hr = launch(L"--parent " + std::to_wstring((uintptr_t)window));
-        if (hr == HRESULT_FROM_WIN32(ERROR_BUSY)) {
+        if (hr == HRESULT_FROM_WIN32(ERROR_BUSY) && pending) {
+            waiting = true;
+            if (!SetTimer(window, 1, 1000, nullptr)) { waiting = false; return E_FAIL; }
             SetWindowTextW(window, text(TEXT_BUSY));
             return S_OK;
         }
@@ -409,9 +415,10 @@ public:
             stopHelper();
             SetWindowTextW(window, text(TEXT_LAUNCH_FAILED));
         } else {
+            SetWindowTextW(window, text(TEXT_LOADING));
             started = GetTickCount64();
             ready = false;
-            SetTimer(window, 1, 200, nullptr);
+            if (!SetTimer(window, 1, 200, nullptr)) { stopHelper(); return E_FAIL; }
         }
         return hr;
     }
