@@ -52,10 +52,28 @@ To build the installer (Inno Setup 6 required): `.\windows\installer\build_insta
 
 Keep the folder in place while the extension is installed: the registry points to it, and `windows\preview\build\registration.json` is used for an exact uninstall.
 
+## Draco Viewer and navigation
+
+Launch **Draco Viewer** from Start or, with the Python package, run `draco-viewer "part.3mf"` or `python -m explorer_preview.viewer_app`. Open, recent files and drag-and-drop use one window per file. ←/→ browse the folder in the same window. The pane’s ↗ button opens an independent snapshot of the stream: Explorer does not provide the path, so folder browsing and history are unavailable for this copy.
+
+Left-drag to orbit; right-drag, middle-drag or Shift + left-drag to pan. Scroll to zoom towards the pointer. Double-click a surface to move the pivot. R, 0 or F reset the view; H toggles the controls. Both modes support views 1–6 and measurement with M. Draco point clouds render as points without surface measurement.
+
+The information panel checks whether each edge belongs to two triangles after welding identical coordinates (up to 2 million faces and 6 million vertices). This does not detect self-intersections. Volume assumes consistent face orientation; masses assume a solid part (PLA 1.24, PETG 1.27, ASA 1.07 g/cm³).
+
 ## Limits
 
-- At most 64 MB for a Draco file, 200 MB for the other formats; 90 s and 3 GB of memory per preview.
-- One open preview at a time; a second window says so.
+Add this section to `windows/preview/build/preview.ini` under the program folder, preserving `[helper]` and UTF-16 encoding. Close and reopen windows to change limits.
+
+```ini
+[limits]
+previews=3
+windows=4
+reserveGiB=0
+```
+
+- `previews`: 1–3 panes; thumbnails share the three slots and wait up to 3 s. Waiting panes retry every second without copying the stream before admission. `windows`: 1–8 standalone windows.
+- One heavy load per session across all modes. `reserveGiB`: physical reserve in GiB (1–1024; 0 = 10% of RAM rounded down to whole GiB, minimum 2 GiB). Available commit must also cover the reserve plus 3 GiB. This is a startup check, not a permanent reservation.
+- 64 MiB for Draco, 200 MiB otherwise; up to 20 million vertices and 30 million faces, memory permitting. STL and blocks with distinct face colors may need three vertices per triangle. Each Explorer job is limited to 3 GiB and four processes; 90 s for startup or thumbnail generation, not viewing.
 - The keyboard works only after clicking in the model.
 - Large STEP files are slow: about 50 s for 142 MB. The mesh is kept for at most one hour so the thumbnail and the preview do not read it twice.
 - If Microsoft "3D Viewer" is installed, it keeps the preview pane for STL, OBJ and 3MF: a Store app wins over registry settings. Thumbnails stay ours. To get the preview too, uninstall 3D Viewer (see [Installation](#installation)).

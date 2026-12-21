@@ -52,10 +52,28 @@ Pour fabriquer l'installateur (Inno Setup 6 nécessaire) : `.\windows\installer\
 
 Gardez le dossier en place tant que l'extension est installée : le registre pointe vers lui, et `windows\preview\build\registration.json` sert au retrait exact.
 
+## Draco Viewer et navigation
+
+Depuis le menu Démarrer, lancez **Draco Viewer** ou, avec le paquet Python, `draco-viewer "pièce.3mf"` ou `python -m explorer_preview.viewer_app`. Ouvrir, les fichiers récents et le dépôt utilisent une fenêtre par fichier. ←/→ parcourent le dossier dans la même fenêtre. Le bouton ↗ du volet ouvre une copie indépendante du flux : l’Explorateur ne transmet pas le chemin, donc pas de récents ni de navigation de dossier pour cette copie.
+
+Glissez à gauche pour tourner ; à droite, avec la molette enfoncée ou Maj + gauche pour déplacer. La molette zoome vers le pointeur. Double-cliquez sur une surface pour déplacer le pivot. R, 0 ou F recadrent ; H masque ou affiche les commandes. Les vues 1–6 et la mesure M fonctionnent dans les deux modes. Les nuages Draco sont dessinés par points, sans mesure de surface.
+
+Le panneau Informations vérifie si chaque arête appartient à deux triangles, après fusion des coordonnées identiques (jusqu’à 2 millions de faces et 6 millions de sommets). Ce test ne détecte pas les auto-intersections. Le volume suppose des faces orientées de façon cohérente ; les masses correspondent à une pièce pleine (PLA 1,24, PETG 1,27, ASA 1,07 g/cm³).
+
 ## Limites
 
-- Fichiers de 64 Mo au plus pour un Draco, 200 Mo pour les autres formats ; 90 s et 3 Go de mémoire par aperçu.
-- Un seul aperçu ouvert à la fois ; une seconde fenêtre l'indique.
+Ajoutez cette section à `windows/preview/build/preview.ini` dans le dossier du programme, sans modifier `[helper]` ni l’encodage UTF-16. Fermez puis rouvrez les fenêtres pour changer les limites.
+
+```ini
+[limits]
+previews=3
+windows=4
+reserveGiB=0
+```
+
+- `previews` : 1 à 3 volets ; les miniatures partagent les trois places et attendent jusqu’à 3 s. Un volet en attente réessaie chaque seconde, sans copier le flux avant admission. `windows` : 1 à 8 fenêtres autonomes.
+- Un chargement lourd par session, tous modes confondus. `reserveGiB` : réserve physique en Gio (1–1024 ; 0 = 10 % de la RAM arrondis au Gio inférieur, au moins 2 Gio). L’engagement disponible doit aussi couvrir cette réserve plus 3 Gio. Contrôle au démarrage, pas une réservation permanente.
+- 64 Mio en Draco, 200 Mio sinon ; 20 millions de sommets et 30 millions de faces au maximum, selon la mémoire. STL et blocs à couleurs de faces distinctes peuvent nécessiter trois sommets par triangle. Chaque job Explorateur est limité à 3 Gio et quatre processus ; 90 s pour démarrer ou produire une miniature, pas pour consulter.
 - Le clavier ne fonctionne qu'après un clic dans le modèle.
 - Un gros STEP met du temps : environ 50 s pour 142 Mo. Son maillage est gardé une heure au plus pour que miniature et aperçu ne le lisent pas deux fois.
 - Si « 3D Viewer » de Microsoft est installé, c'est lui qui occupe le volet d'aperçu des STL, OBJ et 3MF : une application du Store passe avant les réglages du registre. Les miniatures restent les nôtres. Pour avoir aussi l'aperçu, désinstallez 3D Viewer (voir [Installation](#installation)).

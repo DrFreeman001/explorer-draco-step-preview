@@ -1,4 +1,13 @@
-# Prototype Windows Draco — vérification
+# Vérification 0.5.0 — recette manuelle à réaliser
+
+- [ ] Après autorisation d’installation, ouvrir trois dossiers avec Alt+P (STL, STEP, 3MF peint). Vérifier que les vues et mesures restent indépendantes, y compris pour le même modèle.
+- [ ] Ouvrir un quatrième volet : attente, puis chargement sans clic après fermeture du deuxième. Fermer un volet en attente puis changer rapidement de sélection : aucun retour de l’ancienne sélection.
+- [ ] Terminer uniquement un auxiliaire de test, puis son hôte isolé lors d’un second essai : vérifier la récupération des places et des temporaires, sans interruption des autres volets.
+- [ ] Tester previews=1/2/3, la réserve mémoire haute puis normale, les hôtes Low/Medium, le délai de démarrage (90 s) et une consultation plus longue. Vérifier les plafonds des jobs et l’absence de processus résiduels.
+- [ ] Cache froid : miniature et volet STEP, un seul step_mesh.exe ; déclencher aussi un chargement autonome. Relever RAM, engagement, disque et GPU.
+- [ ] Vérifier H, vues, panoramique, double-clic, zoom, M, nuage Draco et bouton ↗. Décharger le volet pendant la consultation dédiée. Tester les thèmes Windows, le dépôt, les récents, les flèches et la cinquième fenêtre.
+
+# Prototype Windows Draco — vérification historique
 
 État au 12 novembre 2026 : faisabilité démontrée sur cube synthétique, pas une extension prête à distribuer. Installation d’essai retirée : register.py status confirme « not installed ». Aucun auxiliaire shell_preview.py ni fichier temporaire résiduel constaté après désélection.
 

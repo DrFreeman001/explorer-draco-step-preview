@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.5.0 — décembre 2026
+
+- CAST-102 : trois volets avec reprise automatique, copie différée, réserve mémoire, chargements sérialisés et cache STEP partagé par empreinte.
+- Conservation des indices et des couleurs, sélection par blocs, nuages de points Draco et redimensionnements limités aux changements utiles.
+- Panoramique, zoom au pointeur, pivot sur double-clic et commandes flottantes masquables.
+- CAST-103 : Draco Viewer, fenêtres indépendantes, fichiers récents, navigation par dossier, diagnostic et estimation de masse.
+
 ## 0.4.0 — novembre 2026
 
 - Volet d'aperçu : mesure de distance (touche M, deux clics sur le modèle), en millimètres avec les écarts X, Y et Z.
