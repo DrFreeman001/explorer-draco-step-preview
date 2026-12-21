@@ -105,6 +105,43 @@ def detect(head: bytes, size: int) -> str | None:
     return None
 
 
+def _indexed(parts):
+    """Assemble (points, indices, RGBA sommets, RGBA faces) sans éclater les blocs uniformes."""
+    vertices, indices, colors = [], [], []
+    offset = count = 0
+    for points, faces, rgba, flat in parts:
+        count += len(faces)
+        if count > MAX_FACES or not len(faces) or faces.min() < 0 or faces.max() >= len(points):
+            raise ValueError('Indices ou nombre de faces invalides')
+        if flat is not None and np.any(flat != flat[0]):
+            # Discontinuité de couleur entre faces : sommets propres à chaque coin.
+            if offset + faces.size > MAX_VERTICES:
+                raise ValueError('Trop de sommets colorés')
+            points = points[faces].reshape(-1, 3)
+            faces = np.arange(faces.size, dtype=np.uint32).reshape(-1, 3)
+            rgba = flat.repeat(3, axis=0)
+        elif flat is not None:
+            rgba = np.broadcast_to(flat[0], (len(points), 4))
+        if offset + len(points) > MAX_VERTICES:
+            raise ValueError('Trop de sommets')
+        vertices.append(points)
+        indices.append(faces.astype(np.uint32) + offset)
+        colors.append(rgba if rgba is not None else np.broadcast_to(np.array(DEFAULT_RGBA, np.uint8), (len(points), 4)))
+        offset += len(points)
+    def join(arrays):
+        return arrays[0] if len(arrays) == 1 else np.concatenate(arrays)
+    mesh = prepare_arrays(join(vertices), join(indices))
+    if any(np.any(c != np.array(DEFAULT_RGBA, np.uint8)) for c in colors):
+        mesh.colors = np.ascontiguousarray(join(colors))
+        translucent = np.zeros(count, bool)
+        for column in mesh.faces.T:
+            translucent |= mesh.colors[column, 3] < 255
+        if translucent.any():
+            mesh.faces = mesh.faces[np.argsort(translucent, kind='stable')]
+            mesh.opaque_faces = int(count - translucent.sum())
+    return mesh
+
+
 def _finish(triangles: np.ndarray, colors: np.ndarray | None) -> DisplayMesh:
     """triangles (n, 3, 3) et couleurs RGBA par face (n, 4) ou None → maillage non indexé, une couleur par sommet."""
     count = len(triangles)
@@ -204,9 +241,9 @@ def load_obj(data: bytes) -> DisplayMesh:
         per_vertex = np.asarray(vertex_colors, np.float64)
         if per_vertex.max() > 1.0:  # certains exports écrivent 0-255
             per_vertex = per_vertex / 255.0
-        rgb = (np.clip(per_vertex[index.reshape(-1, 3)].mean(axis=1), 0, 1) * 255 + 0.5).astype(np.uint8)
+        rgb = (np.clip(per_vertex, 0, 1) * 255 + 0.5).astype(np.uint8)
         colors = np.concatenate([rgb, np.full((len(rgb), 1), 255, np.uint8)], axis=1)
-    return _finish(points[index].reshape(-1, 3, 3), colors)
+    return _indexed([(points, index.reshape(-1, 3), colors, None)])
 
 
 # -- 3MF ------------------------------------------------------------------------------------------------------
@@ -240,8 +277,8 @@ class _Package:
         self.names = {name.lower().lstrip("/"): name for name in self.zip.namelist()}
         self.unpacked = 0
         self.models: dict[str, tuple[dict, list]] = {}
-        self.triangles: list[np.ndarray] = []
-        self.colors: list[np.ndarray] = []
+        self.triangles = []
+        self.vertex_count = 0
         self.faces = 0
         self.filaments, self.extruders = self._slicer_colors()
 
@@ -403,7 +440,8 @@ class _Package:
         if ids.min() < 0 or ids.max() >= len(points):
             raise ValueError("Invalid 3MF triangle index")
         self.faces += len(ids)
-        if self.faces > MAX_FACES or self.faces * 3 > MAX_VERTICES:
+        self.vertex_count += len(points)
+        if self.faces > MAX_FACES or self.vertex_count > MAX_VERTICES:
             raise ValueError("3MF exceeds preview limit")
         properties = model["properties"]
 
@@ -426,8 +464,7 @@ class _Package:
                 state = paint_state(code)
                 if state:
                     rgba[row] = self.filament(state)
-        self.triangles.append(points[ids])
-        self.colors.append(rgba)
+        self.triangles.append((points, ids, None, rgba))
 
 
 def _extruder(element) -> int | None:
@@ -505,7 +542,7 @@ def load_3mf(data: bytes) -> DisplayMesh:
         package.place(path or root, object_id, matrix)
     if not package.triangles:
         raise ValueError("3MF has no triangles")
-    mesh = _finish(np.concatenate(package.triangles), np.concatenate(package.colors))
+    mesh = _indexed(package.triangles)
     mesh.unit_mm = _UNITS_MM.get(unit.group(1).decode() if unit else "millimeter", 1.0)
     return mesh
 

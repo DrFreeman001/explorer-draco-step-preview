@@ -17,7 +17,7 @@ from xml.etree import ElementTree
 
 import numpy as np
 
-from explorer_preview.mesh_formats import DEFAULT_RGBA, MAX_3MF_UNPACKED, MAX_FACES, MAX_VERTICES, _finish
+from explorer_preview.mesh_formats import DEFAULT_RGBA, MAX_3MF_UNPACKED, MAX_FACES, MAX_VERTICES, _indexed
 
 # -- PLY ------------------------------------------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ def _ply_colors(vertex: np.ndarray, names, faces: np.ndarray, face_colors):
         per_vertex = np.stack([vertex[n] for n in ("red", "green", "blue")], axis=1).astype(np.float64)
         if per_vertex.max(initial=0) <= 1.0 and vertex["red"].dtype.kind == "f":
             per_vertex *= 255
-        rgb = per_vertex[faces].mean(axis=1)
+        rgb = per_vertex
     else:
         return None
     rgba = np.empty((len(rgb), 4), np.uint8)
@@ -138,7 +138,8 @@ def load_ply(data: bytes):
     points = np.stack([np.asarray(vertex[c], np.float64) for c in ("x", "y", "z")], axis=1).astype(np.float32)
     if faces.min() < 0 or faces.max() >= len(points):
         raise ValueError("Invalid PLY face index")
-    return _finish(points[faces], _ply_colors(vertex, names, faces, face_colors))
+    rgba = _ply_colors(vertex, names, faces, face_colors)
+    return _indexed([(points, faces, rgba, rgba if face_colors is not None else None)])
 
 
 def _fan(polygons) -> np.ndarray:
@@ -262,7 +263,7 @@ def load_gltf(data: bytes):
     document, binary = _gltf_parts(data)
     buffers = _buffers(document, binary)
     materials = document.get("materials", [])
-    triangles, colors, faces_total = [], [], 0
+    triangles, vertex_total, faces_total = [], 0, 0
     mesh_cache: dict[int, list] = {}
 
     def material_rgba(index):
@@ -275,7 +276,7 @@ def load_gltf(data: bytes):
         return tuple(int(v * 255 + 0.5) for v in (*srgb, alpha))
 
     def visit(node_index: int, parent: np.ndarray, depth: int) -> None:
-        nonlocal faces_total
+        nonlocal faces_total, vertex_total
         if depth > 64:
             raise ValueError("glTF nodes nest too deeply")
         node = document["nodes"][node_index]
@@ -289,14 +290,14 @@ def load_gltf(data: bytes):
                 if faces.min() < 0 or faces.max() >= len(points):
                     raise ValueError("Invalid glTF index")
                 faces_total += len(faces)
-                if faces_total > MAX_FACES or faces_total * 3 > MAX_VERTICES:
+                vertex_total += len(points)
+                if faces_total > MAX_FACES or vertex_total > MAX_VERTICES:
                     raise ValueError("glTF exceeds preview limit")
                 placed = np.c_[points, np.ones(len(points))] @ matrix
-                triangles.append(placed[:, :3].astype(np.float32)[faces])
-                rgba = np.tile(np.asarray(material_rgba(material), np.uint8), (len(faces), 1))
+                rgba = np.tile(np.asarray(material_rgba(material), np.uint8), (len(points), 1))
                 if vertex_colors is not None:
-                    rgba[:, :3] = np.clip(vertex_colors[faces][:, :, :3].mean(axis=1) + 0.5, 0, 255).astype(np.uint8)
-                colors.append(rgba)
+                    rgba[:, :3] = np.clip(vertex_colors[:, :3] + 0.5, 0, 255).astype(np.uint8)
+                triangles.append((placed[:, :3].astype(np.float32), faces, rgba, None))
         for child in node.get("children", []):
             visit(child, matrix, depth + 1)
 
@@ -310,7 +311,7 @@ def load_gltf(data: bytes):
         visit(root, _Y_UP_TO_Z_UP, 0)
     if not triangles:
         raise ValueError("glTF has no triangles")
-    mesh = _finish(np.concatenate(triangles), np.concatenate(colors))
+    mesh = _indexed(triangles)
     mesh.unit_mm = 1000.0  # glTF : mètres
     return mesh
 
@@ -359,7 +360,7 @@ def load_amf(data: bytes):
     instances = [(i.get("objectid"), i) for c in root.findall("constellation") for i in c.findall("instance")]
     if not instances:
         instances = [(object_id, None) for object_id in objects]
-    triangles, colors, total = [], [], 0
+    triangles, total = [], 0
     for object_id, instance in instances:
         if object_id not in objects:
             raise ValueError("AMF object is missing: " + str(object_id))
@@ -377,11 +378,10 @@ def load_amf(data: bytes):
             total += len(ids)
             if total > MAX_FACES:
                 raise ValueError("AMF exceeds preview limit")
-            triangles.append(points.astype(np.float32)[ids])
-            colors.append(np.tile(np.asarray(color, np.uint8), (len(ids), 1)))
+            triangles.append((points.astype(np.float32), ids, None, np.asarray([color], np.uint8)))
     if not triangles:
         raise ValueError("AMF has no triangles")
-    mesh = _finish(np.concatenate(triangles), np.concatenate(colors))
+    mesh = _indexed(triangles)
     mesh.unit_mm = _AMF_UNITS_MM.get(root.get("unit", "millimeter"), 1.0)
     return mesh
 

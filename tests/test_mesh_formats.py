@@ -199,7 +199,7 @@ def test_bambu_filament_colors_by_object_part_and_paint():
                      "Metadata/project_settings.config": '{"filament_colour": ["#FF0000", "#00FF00", "#0000FF"]}',
                      "Metadata/model_settings.config": BAMBU_SETTINGS})
     mesh = mf.load_3mf(data)
-    per_face = mesh.colors[::3].tolist()
+    per_face = mesh.colors[mesh.faces[:, 0]].tolist()
     # Objet 2 : extrudeur 3 (bleu), sa pièce hérite ; objet 3 : pièce sur l'extrudeur 2 (vert) ; peinture : extrudeur 2.
     assert per_face == [[0, 0, 255, 255], [0, 255, 0, 255], [0, 255, 0, 255], [0, 255, 0, 255]]
 
