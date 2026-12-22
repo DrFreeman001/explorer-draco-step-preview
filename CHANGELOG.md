@@ -2,10 +2,10 @@
 
 ## 0.5.0 — décembre 2026
 
-- CAST-102 : trois volets avec reprise automatique, copie différée, réserve mémoire, chargements sérialisés et cache STEP partagé par empreinte.
+- Volet d'aperçu : jusqu'à trois volets ouverts en même temps, au lieu d'un seul. Un volet de plus attend, puis se charge seul dès qu'une place se libère. Réserve de mémoire, un seul chargement lourd à la fois et maillage STEP partagé entre miniature et aperçu.
 - Conservation des indices et des couleurs, sélection par blocs, nuages de points Draco et redimensionnements limités aux changements utiles.
 - Panoramique, zoom au pointeur, pivot sur double-clic et commandes flottantes masquables.
-- CAST-103 : Draco Viewer, fenêtres indépendantes, fichiers récents, navigation par dossier, diagnostic et estimation de masse.
+- Draco Viewer, dans le menu Démarrer ou par le bouton ↗ du volet : fenêtres indépendantes, fichiers récents, navigation par dossier, diagnostic et estimation de masse.
 - Viewer et commandes flottantes en français ou en anglais selon la langue de Windows. Les flèches passent au-delà d'un fichier illisible, et la fenêtre se ferme même pendant un chargement.
 - Une mise à jour garde les limites réglées dans `preview.ini`.
 

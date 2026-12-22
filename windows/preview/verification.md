@@ -1,4 +1,16 @@
-# Vérification 0.5.0 — recette manuelle à réaliser
+# Vérification 0.5.0
+
+## 22 décembre 2026 — installation et essais dans l'Explorateur
+
+Installateur 0.5.0 lancé par-dessus la 0.4.0 : code 0, sans redémarrage. DLL installée identique à celle compilée, inscrite pour les dix extensions ; Draco Viewer installé ouvre un `.drc` et se ferme proprement.
+
+Essais de l'utilisateur dans le vrai Explorateur, réussis :
+- trois volets ouverts ensemble, un quatrième en attente qui se charge seul quand une place se libère ;
+- commandes à la souris dans le volet et bouton ↗ vers Draco Viewer.
+
+`prevhost.exe` avait été arrêté pendant qu'Explorer tournait, malgré la mise en garde du 13 novembre plus bas : les aperçus ont fonctionné ensuite. Un seul cas ; la procédure sûre reste d'arrêter Explorer d'abord.
+
+## Recette détaillée — points non cochés, non essayés un par un
 
 - [ ] Après autorisation d’installation, ouvrir trois dossiers avec Alt+P (STL, STEP, 3MF peint). Vérifier que les vues et mesures restent indépendantes, y compris pour le même modèle.
 - [ ] Ouvrir un quatrième volet : attente, puis chargement sans clic après fermeture du deuxième. Fermer un volet en attente puis changer rapidement de sélection : aucun retour de l’ancienne sélection.
