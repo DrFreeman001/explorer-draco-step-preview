@@ -27,7 +27,8 @@ _ERRORS = {2: 'Invalid STEP input', 3: 'STEP file has no surfaces', 4: 'STEP mod
 # Explorer demande la miniature et l'aperçu séparément : sans cache, un gros assemblage est lu deux fois de suite.
 # Le maillage d'une lecture longue est donc gardé un court moment, sous l'empreinte du contenu du fichier.
 CACHE_SECONDS = 3600
-CACHE_ENTRIES = 2
+CACHE_ENTRIES = 24
+CACHE_MAX_BYTES = 256 * 1024 * 1024
 _CACHED = re.compile(r'[0-9a-f]{64}\.mesh')
 
 
@@ -38,7 +39,7 @@ def _cache_dir(output: Path) -> Path | None:
 
 
 def _digest(source: Path) -> str:
-    digest = hashlib.sha256()
+    digest = hashlib.blake2b(digest_size=32)
     with open(source, 'rb') as stream:
         while block := stream.read(1 << 20):
             digest.update(block)
@@ -46,22 +47,28 @@ def _digest(source: Path) -> str:
 
 
 def prune_cache(cache: Path, now: float | None = None) -> None:
-    """Retire les maillages de plus de CACHE_SECONDS et ne garde que les CACHE_ENTRIES plus récents."""
+    """Retire les maillages expirés et borne le cache par nombre d'entrées et volume total (256 Mio)."""
     now = time.time() if now is None else now
     try:
         entries = [p for p in cache.iterdir() if _CACHED.fullmatch(p.name) and p.is_file() and not p.is_symlink()]
     except OSError:
         return
     try:
-        dated = sorted(((p.stat().st_mtime, p) for p in entries), reverse=True)
+        dated = sorted(((p.stat().st_mtime, p.stat().st_size, p) for p in entries), reverse=True)
     except OSError:
         return
-    for rank, (stamp, entry) in enumerate(dated):
-        if rank >= CACHE_ENTRIES or now - stamp > CACHE_SECONDS:
+    kept_bytes = 0
+    for rank, (stamp, size, entry) in enumerate(dated):
+        expired = now - stamp > CACHE_SECONDS
+        over_count = rank >= CACHE_ENTRIES
+        over_bytes = rank > 0 and kept_bytes + size > CACHE_MAX_BYTES
+        if expired or over_count or over_bytes:
             try:
                 entry.unlink()
             except OSError:
                 pass
+        else:
+            kept_bytes += size
 
 
 def is_step(head: bytes) -> bool:

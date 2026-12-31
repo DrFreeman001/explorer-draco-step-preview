@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import sys
 import threading
+import zipfile
 import numpy as np
 from PySide6.QtCore import Qt, QPoint, QPointF, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
@@ -196,13 +197,55 @@ def render_image(triangles, size):
     return image
 
 
+_3MF_THUMB_NAMES = (
+    'metadata/plate_1.png',
+    'metadata/thumbnail.png',
+    '3d/metadata/thumbnail.png',
+    'metadata/thumbnail_middle.png',
+)
+
+
+def _embedded_3mf_thumbnail(source: Path, size: int) -> QImage | None:
+    """Repli ultra-rapide sur la miniature PNG embarquée pour les projets .3mf géants."""
+    try:
+        with source.open('rb') as fh:
+            if not fh.read(4).startswith(b'PK\x03\x04'):
+                return None
+        with zipfile.ZipFile(source, 'r') as zf:
+            by_lower = {name.replace('\\', '/').lstrip('/').lower(): name for name in zf.namelist()}
+            target = next((by_lower[k] for k in _3MF_THUMB_NAMES if k in by_lower), None)
+            if target is None:
+                return None
+            raw = zf.read(target)
+    except (OSError, zipfile.BadZipFile):
+        return None
+    src_img = QImage.fromData(raw)
+    if src_img.isNull():
+        return None
+    scaled = src_img.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    canvas = QImage(size, size, QImage.Format.Format_ARGB32)
+    canvas.fill(QColor('#eef1f5'))
+    painter = QPainter(canvas)
+    painter.drawImage((size - scaled.width()) // 2, (size - scaled.height()) // 2, scaled)
+    painter.end()
+    return canvas
+
+
 def render_thumbnail(source: Path, size: int):
     """Miniature de toutes les faces ; dessin échantillonné seulement si OpenGL manque.
 
+    Sur un .3mf géant dépassant la limite de maillage, tente la miniature PNG embarquée par le trancheur.
     Renvoie (image, simplifiée). Un fichier invalide lève ValueError, sans repli.
     """
     size = max(16, min(size, 1024))
-    mesh = load_model(source)
+    try:
+        mesh = load_model(source)
+    except ValueError as exc:
+        if 'exceeds preview limit' in str(exc):
+            embedded = _embedded_3mf_thumbnail(Path(source), size)
+            if embedded is not None:
+                return embedded, True
+        raise
     try:
         with gpu_rendering.MeshRenderer(mesh) as renderer:
             yaw, pitch, zoom = DEFAULT_VIEW

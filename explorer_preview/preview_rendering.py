@@ -10,7 +10,7 @@ from shiboken6 import VoidPtr
 from PySide6.QtGui import QOffscreenSurface, QOpenGLContext, QSurfaceFormat, QMatrix4x4, QVector4D
 from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
 
-MAX_INPUT = 64 * 1024 * 1024
+MAX_INPUT = 200 * 1024 * 1024
 MAX_VERTICES = 20_000_000
 MAX_FACES = 30_000_000
 DEFAULT_COLOR = (65 / 255, 135 / 255, 205 / 255)
@@ -74,23 +74,35 @@ _VERTEX = '''#version 120
 attribute vec3 position;
 attribute vec4 color;
 varying vec4 surfaceColor;
+varying vec3 surfacePosition;
+varying float localZ;
 uniform mat4 rotation;
 uniform mat4 projection;
-varying vec3 surfacePosition;
 void main() {
     vec4 p = rotation * vec4(position, 1.0);
     surfacePosition = p.xyz;
     surfaceColor = color;
+    localZ = position.z;
     gl_Position = projection * p;
 }
 '''
 _FRAGMENT = '''#version 120
 varying vec3 surfacePosition;
 varying vec4 surfaceColor;
+varying float localZ;
 void main() {
     vec3 n = normalize(cross(dFdx(surfacePosition), dFdy(surfacePosition)));
-    float light = 0.35 + 0.65 * abs(dot(n, normalize(vec3(-0.35,0.5,1.0))));
-    gl_FragColor = vec4(surfaceColor.rgb*light, surfaceColor.a);
+    if (n.z < 0.0) n = -n;
+    float key = max(dot(n, normalize(vec3(-0.38, 0.52, 0.76))), 0.0);
+    float fill = max(dot(n, normalize(vec3(0.68, -0.25, 0.68))), 0.0);
+    float back = max(dot(n, normalize(vec3(0.12, 0.86, -0.49))), 0.0);
+    float hemi = 0.22 + 0.10 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    float ao = 0.92 + 0.08 * smoothstep(-0.5, 0.2, localZ);
+    float shade = (hemi + 0.68 * key + 0.24 * fill + 0.20 * back) * ao;
+    // Contour rasant uniquement sur les bords courbes (nul à incidence normale n.z == 1).
+    float rim = pow(1.0 - clamp(abs(n.z), 0.0, 1.0), 3.5) * 0.16;
+    vec3 rgb = clamp(surfaceColor.rgb * shade + vec3(rim), 0.0, 1.0);
+    gl_FragColor = vec4(rgb, surfaceColor.a);
 }
 '''
 

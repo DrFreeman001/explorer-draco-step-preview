@@ -129,13 +129,14 @@ def test_cache_is_only_used_inside_a_preview_job(tmp_path):
 
 
 def test_cache_keeps_few_recent_meshes(tmp_path):
-    names = ['%064x.mesh' % i for i in range(4)]
+    total = step_preview.CACHE_ENTRIES + 2
+    names = ['%064x.mesh' % i for i in range(total)]
     for age, name in enumerate(names):
         (tmp_path / name).write_bytes(b'x')
         os.utime(tmp_path / name, (1000 - age, 1000 - age))
     (tmp_path / 'other.txt').write_bytes(b'kept')
     step_preview.prune_cache(tmp_path, now=1001)
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(names[:2] + ['other.txt'])
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(names[:step_preview.CACHE_ENTRIES] + ['other.txt'])
     step_preview.prune_cache(tmp_path, now=1001 + step_preview.CACHE_SECONDS)
     assert [p.name for p in tmp_path.iterdir()] == ['other.txt']
 

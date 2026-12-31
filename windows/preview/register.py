@@ -64,6 +64,9 @@ EXTENSIONS={'.drc':'.drc','.step':'SystemFileAssociations\\.step','.stp':'System
 # miniatures STL de PowerToys (icône générique, pas d'aperçu) et gestionnaire 3MF de Windows (image du trancheur seulement).
 # La valeur remplacée est gardée dans le manifeste et remise au retrait.
 TAKEOVER={'.stl','.3mf'}
+# Gestionnaire compagnon de PolyVault 3D (miniatures seules) : pris en relais de façon réversible
+# pour activer à la fois les miniatures et le volet 3D interactif Alt+P.
+COMPANION_HANDLERS={'{8e64d3a1-7f42-4b9e-a5c1-3d9f2e8b4c70}'}
 EXTENSION_KEY={'.stl','.obj','.3mf','.ply','.glb','.gltf','.amf'}
 
 
@@ -91,7 +94,7 @@ def values(replace=None):
             for file_class in sorted(classes):
                 existing=current(file_class+'\\shellex\\'+handler,'',winreg.HKEY_CLASSES_ROOT)
                 if existing is not None and existing[0].lower()!=clsid.lower():
-                    if ext not in TAKEOVER:
+                    if ext not in TAKEOVER and existing[0].lower() not in COMPANION_HANDLERS:
                         raise RuntimeError('Existing '+ext+' handler through '+file_class+': '+str(existing))
                     taken.append(file_class)
             rows.append(('Software\\Classes\\'+location+'\\shellex\\'+handler,'',clsid))

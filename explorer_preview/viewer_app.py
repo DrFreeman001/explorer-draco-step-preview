@@ -17,8 +17,17 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QMainWindow, QMenu, QM
 
 from explorer_preview import resources, shell_preview as shell
 
-EXTENSIONS = '.stl .obj .ply .3mf .gltf .glb .amf .drc .step .stp'.split()
+EXTENSIONS = frozenset('.stl .obj .ply .3mf .gltf .glb .amf .drc .step .stp'.split())
+_CLOUD_PLACEHOLDER_MASK = 0x00441000
 HISTORY = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)) / 'DracoViewer/recent.json'
+
+
+def _find_polyvault_exe() -> Path | None:
+    local_app = os.environ.get('LOCALAPPDATA', '').strip()
+    if not local_app:
+        return None
+    cand = Path(local_app) / 'Programs' / 'PolyVault3D' / 'PolyVault3D.exe'
+    return cand if cand.is_file() else None
 
 
 def tr(french, english):
@@ -27,9 +36,29 @@ def tr(french, english):
 
 
 def neighbor(path, direction):
-    files = sorted((p for p in path.parent.iterdir() if p.suffix.lower() in EXTENSIONS and p.is_file()),
-                   key=lambda p: p.name.casefold())
-    return files[(files.index(path) + direction) % len(files)]
+    """Trouve le fichier voisin en une seule passe os.scandir() (zéro tempête de stat() sur NAS)."""
+    path = Path(path)
+    files: list[Path] = []
+    with os.scandir(path.parent) as it:
+        for entry in it:
+            try:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                if os.path.splitext(entry.name)[1].lower() not in EXTENSIONS:
+                    continue
+                st = entry.stat(follow_symlinks=False)
+                if getattr(st, 'st_file_attributes', 0) & _CLOUD_PLACEHOLDER_MASK:
+                    continue
+                files.append(Path(entry.path))
+            except OSError:
+                continue
+    files.sort(key=lambda p: p.name.casefold())
+    try:
+        idx = files.index(path)
+    except ValueError:
+        norm_target = os.path.normcase(str(path))
+        idx = next(i for i, p in enumerate(files) if os.path.normcase(str(p)) == norm_target)
+    return files[(idx + direction) % len(files)]
 
 
 def recent(history):
@@ -55,8 +84,11 @@ def diagnose(mesh):
         return text + tr('Nuage de points', 'Point cloud')
     if len(mesh.faces) > 2_000_000 or len(mesh.positions) > 6_000_000:
         return text + tr('Diagnostic limité pour préserver la mémoire.', 'Diagnosis skipped to save memory.')
-    # Souder les coordonnées identiques (STL, joints de couleur), trier les arêtes non orientées.
-    points, inverse = np.unique(mesh.positions, axis=0, return_inverse=True)
+    # Souder les coordonnées identiques via vue binaire 12 octets (5×–10× plus rapide que np.unique axis=0).
+    contiguous = np.ascontiguousarray(mesh.positions, dtype='<f4')
+    rows = contiguous.view(np.dtype((np.void, 12))).ravel()
+    _, first, inverse = np.unique(rows, return_index=True, return_inverse=True)
+    points = contiguous[first]
     faces = inverse.reshape(-1)[mesh.faces].astype(np.uint64)
     edges = np.empty((3, len(faces)), np.uint64)
     for i in range(3):
@@ -112,6 +144,9 @@ class Viewer(QMainWindow):
         bar.addAction(self.menu.menuAction())
         for direction, label, key in [(-1, tr('Précédent', 'Previous'), 'Left'), (1, tr('Suivant', 'Next'), 'Right')]:
             bar.addAction(label, lambda checked=False, d=direction: self.browse(d)).setShortcut(key)
+        self._polyvault_exe = _find_polyvault_exe()
+        if self._polyvault_exe is not None:
+            bar.addAction(tr('PolyVault 3D', 'PolyVault 3D'), self.open_in_polyvault)
         dock = QDockWidget(tr('Informations', 'Information'), self)
         self.details = QLabel(tr('Aucun modèle', 'No model'))
         self.details.setWordWrap(True)
@@ -153,6 +188,17 @@ class Viewer(QMainWindow):
             self.dispatch(path)
         event.acceptProposedAction()
 
+    def open_in_polyvault(self):
+        if self._polyvault_exe is None:
+            return
+        cmd = [str(self._polyvault_exe)]
+        if self.path is not None:
+            cmd.extend(['--open-path', str(self.path)])
+        try:
+            subprocess.Popen(cmd)
+        except OSError:
+            pass
+
     def browse(self, direction):
         if self.cursor and not self.busy:
             try:
@@ -183,8 +229,8 @@ class Viewer(QMainWindow):
             message = tr('Moteur 3D occupé. Réessayez dans un instant.', '3D engine busy. Try again in a moment.')
         except Exception:
             mesh = None
-            message = path.name + tr(' : lecture impossible. Vérifiez le format et les limites (64 Mio Draco, 200 Mio sinon).',
-                                     ': cannot be read. Check the format and the limits (64 MiB Draco, 200 MiB otherwise).')
+            message = path.name + tr(' : lecture impossible. Vérifiez le format et la limite (200 Mio).',
+                                     ': cannot be read. Check the format and the limit (200 MiB).')
         self.canvas.loaded.emit(mesh, message)
 
     def finished(self, mesh, message):

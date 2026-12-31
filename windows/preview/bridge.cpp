@@ -55,7 +55,7 @@ class Handler : public IInitializeWithStream,
     bool thumbnail;
     std::wstring dir, input;
     HANDLE job = nullptr, process = nullptr, lease = nullptr;
-    Slot slot, heavy;
+    Slot slot, heavy, thumbSlot;
     IStream *pending = nullptr;
     bool waiting = false;
     ULONGLONG started = 0;
@@ -77,6 +77,7 @@ class Handler : public IInitializeWithStream,
         waiting = false;
         heavy.reset();
         slot.reset();
+        thumbSlot.reset();
     }
     static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         auto self = reinterpret_cast<Handler *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -207,12 +208,19 @@ class Handler : public IInitializeWithStream,
         if (!*python || !*script) return E_UNEXPECTED;
         UINT limit = GetPrivateProfileIntW(L"limits", L"previews", 3, config);
         if (limit < 1 || limit > 3) limit = 1;
-        if (!heavy.take(L"Local\\DracoHeavyLoad-06B7D1B9")) return HRESULT_FROM_WIN32(ERROR_BUSY);
-        // Une miniature ne prend pas de place de volet : trois volets ouverts bloqueraient toutes les miniatures.
-        // Le verrou de chargement en limite déjà le nombre à une.
-        if (!available(config) || (!thumbnail && !slot.acquire(L"Local\\DracoPreviewSlot-06B7D1B9-", limit))) {
-            heavy.reset();
-            return HRESULT_FROM_WIN32(ERROR_BUSY);
+        UINT thumbLimit = GetPrivateProfileIntW(L"limits", L"thumbnails", 4, config);
+        if (thumbLimit < 1 || thumbLimit > 8) thumbLimit = 4;
+        if (thumbnail) {
+            // Pool dédié aux miniatures (jusqu'à 4 en parallèle) : évite les icônes manquantes en ERROR_BUSY
+            // dans les dossiers NAS / grosses collections tout en respectant la garde mémoire.
+            if (!available(config) || !thumbSlot.acquire(L"Local\\DracoThumbSlot-06B7D1B9-", thumbLimit))
+                return HRESULT_FROM_WIN32(ERROR_BUSY);
+        } else {
+            if (!heavy.take(L"Local\\DracoHeavyLoad-06B7D1B9")) return HRESULT_FROM_WIN32(ERROR_BUSY);
+            if (!available(config) || !slot.acquire(L"Local\\DracoPreviewSlot-06B7D1B9-", limit)) {
+                heavy.reset();
+                return HRESULT_FROM_WIN32(ERROR_BUSY);
+            }
         }
         IStream *source = pending;
         pending = nullptr;
@@ -224,8 +232,9 @@ class Handler : public IInitializeWithStream,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY |
                                                   JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
-        limits.ProcessMemoryLimit = 3072ull * 1024 * 1024;
-        limits.JobMemoryLimit = 3072ull * 1024 * 1024;
+        ULONGLONG memCap = thumbnail ? (1536ull * 1024 * 1024) : (3072ull * 1024 * 1024);
+        limits.ProcessMemoryLimit = memCap;
+        limits.JobMemoryLimit = memCap;
         limits.BasicLimitInformation.ActiveProcessLimit = 4;
         if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return error();
         std::wstring cmd = quote(python) + L" -I -B " + quote(script) + L" --input " + quote(input) + L" " + args;
@@ -326,11 +335,12 @@ public:
             cleanup();
             return hr;
         }
-        char buffer[65536];
+        // Tampon de 1 Mio aligné SMB3 : 16× moins d'allers-retours réseau sur NAS.
+        std::vector<char> buffer(1024 * 1024);
         ULONG got = 0;
         size_t total = 0;
         do {
-            hr = stream->Read(buffer, sizeof(buffer), &got);
+            hr = stream->Read(buffer.data(), static_cast<ULONG>(buffer.size()), &got);
             if (FAILED(hr)) break;
             total += got;
             if (total > 200 * 1024 * 1024) {
@@ -338,7 +348,7 @@ public:
                 break;
             }
             DWORD written;
-            if (got && (!WriteFile(f, buffer, got, &written, nullptr) || written != got)) {
+            if (got && (!WriteFile(f, buffer.data(), got, &written, nullptr) || written != got)) {
                 hr = error();
                 break;
             }
@@ -357,11 +367,11 @@ public:
         *alpha = WTSAT_UNKNOWN;
         if (!pending) return E_UNEXPECTED;
         HRESULT hr;
-        auto deadline = GetTickCount64() + 3000;
+        auto deadline = GetTickCount64() + 20000;
         for (;;) {
             hr = launch(L"--size " + std::to_wstring(cx));
             if (hr != HRESULT_FROM_WIN32(ERROR_BUSY) || !pending || GetTickCount64() >= deadline) break;
-            Sleep(100);
+            Sleep(75);
         }
         std::wstring output = dir + L"\\thumb.png";
         if (SUCCEEDED(hr)) {

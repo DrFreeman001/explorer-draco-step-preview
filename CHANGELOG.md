@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.6.0 — décembre 2026
+
+- Mode Turbo NAS et Explorateur Windows : lecture des flux par blocs de 1 Mio dans `DracoPreview.dll`, pool dédié jusqu'à 4 miniatures simultanées (avec attente portée à 20 s) pour éviter les icônes manquantes dans les gros dossiers.
+- « Refaire les miniatures 3D » (`refresh_thumbnails.exe`) : 3× plus rapide sur NAS (extraction unique 256 px par défaut, option `/hd` pour 96/256/1024), exclusion des dossiers techniques NAS (`@eaDir`, `#recycle`, `#snapshot`, `.zfs`…) et protection des fichiers Cloud hors-ligne.
+- Rendu OpenGL Studio 3 points (clé, débouchage, contour rasant et AO de contact) dans les miniatures et le volet d'aperçu `Alt+P`.
+- Parité de taille Draco à 200 Mio et repli sur la miniature PNG embarquée pour les projets `.3mf` géants dépassant la limite de maillage.
+- `Draco Viewer` : navigation instantanée par `scandir` sur NAS, diagnostic d'étanchéité accéléré (`np.void(12)`), cache STEP élargi (24 maillages / 256 Mio en BLAKE2b) et ouverture en un clic dans PolyVault 3D si installé.
+- Coexistence réversible dans le registre avec `PolyVaultThumbProvider` de PolyVault 3D.
+
 ## 0.5.0 — décembre 2026
 
 - Volet d'aperçu : jusqu'à trois volets ouverts en même temps, au lieu d'un seul. Un volet de plus attend, puis se charge seul dès qu'une place se libère. Réserve de mémoire, un seul chargement lourd à la fois et maillage STEP partagé entre miniature et aperçu.

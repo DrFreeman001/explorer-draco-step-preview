@@ -77,7 +77,7 @@ def test_invalid_input_is_not_hidden_by_the_fallback(tmp_path):
 
 def test_preview_limit_matches_renderer_limit():
     from explorer_preview import preview_rendering, shell_preview
-    assert shell_preview.MAX_INPUT == preview_rendering.MAX_INPUT == 64 * 1024 * 1024
+    assert shell_preview.MAX_INPUT == preview_rendering.MAX_INPUT == 200 * 1024 * 1024
 
 
 def test_load_model_reads_draco_by_content(tmp_path):
